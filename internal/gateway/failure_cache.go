@@ -3,6 +3,7 @@ package gateway
 import (
 	"context"
 	"errors"
+	"sort"
 	"sync"
 	"time"
 
@@ -117,6 +118,33 @@ func (c *failureCache) down(t *store.AliasTarget, now time.Time) bool {
 	}
 	c.mu.Unlock()
 	return false
+}
+
+// snapshot 返回当前仍在冷却的全部候选，并顺带清理到期条目。冷却键只存
+// 上游 ID 与模型；展示名由管理接口关联当前上游配置补齐。
+func (c *failureCache) snapshot(now time.Time) []store.CooldownMetric {
+	c.mu.Lock()
+	out := make([]store.CooldownMetric, 0, len(c.until))
+	for key, until := range c.until {
+		if !now.Before(until) {
+			delete(c.until, key)
+			continue
+		}
+		out = append(out, store.CooldownMetric{
+			UpstreamID:  key.upstreamID,
+			Model:       key.model,
+			Until:       until,
+			RemainingMS: until.Sub(now).Milliseconds(),
+		})
+	}
+	c.mu.Unlock()
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].UpstreamID != out[j].UpstreamID {
+			return out[i].UpstreamID < out[j].UpstreamID
+		}
+		return out[i].Model < out[j].Model
+	})
+	return out
 }
 
 // logFailureSkip 记录一次因故障冷却被跳过的候选：非流式派发、流式预占、

@@ -5,19 +5,32 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/great-magician-01/any-llm/internal/db"
+	"github.com/great-magician-01/any-llm/internal/store"
 	"github.com/great-magician-01/any-llm/internal/upstream"
 )
 
-type API struct {
-	db     *sql.DB
-	writer *db.Writer
-	client *upstream.Client
+// RuntimeMetricsProvider 由 Gateway 实现；接口放在管理端，避免业务路由依赖
+// HTTP 管理层的具体类型。测试或独立使用 adminapi 时可以不传，实时字段回零。
+type RuntimeMetricsProvider interface {
+	RuntimeMetrics(now time.Time) store.RuntimeMetrics
 }
 
-func NewAPI(db *sql.DB, writer *db.Writer, client *upstream.Client) *API {
-	return &API{db: db, writer: writer, client: client}
+type API struct {
+	db      *sql.DB
+	writer  *db.Writer
+	client  *upstream.Client
+	runtime RuntimeMetricsProvider
+}
+
+func NewAPI(db *sql.DB, writer *db.Writer, client *upstream.Client, providers ...RuntimeMetricsProvider) *API {
+	a := &API{db: db, writer: writer, client: client}
+	if len(providers) > 0 {
+		a.runtime = providers[0]
+	}
+	return a
 }
 
 func (a *API) Handler() http.Handler {
@@ -59,6 +72,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /api/admin/usage/daily", a.usageDaily)
 	mux.HandleFunc("GET /api/admin/usage/key/{id}", withID(a.usageKeyTotals))
 	mux.HandleFunc("GET /api/admin/usage/upstream/{id}", withID(a.usageUpstreamTotals))
+	mux.HandleFunc("GET /api/admin/metrics", a.metrics)
 	mux.HandleFunc("GET /api/admin/balances", a.listLatestBalances)
 	mux.HandleFunc("POST /api/admin/balances", a.refreshAllBalances)
 

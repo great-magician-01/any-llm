@@ -28,6 +28,12 @@ func New(sqlDB *sql.DB, writer *db.Writer, client *upstream.Client) *Gateway {
 	return &Gateway{db: sqlDB, writer: writer, client: client, sessions: NewSessionStore(sqlDB, writer, sessionTTL), conc: newConcManager(), fail: newFailureCache(), rpm: newRPMLimiter()}
 }
 
+// RuntimeMetrics 给管理端提供当前进程的并发占用与候选冷却快照。now 由调用方
+// 传入，让历史聚合和冷却剩余时间共用同一个观察时刻。
+func (g *Gateway) RuntimeMetrics(now time.Time) store.RuntimeMetrics {
+	return store.RuntimeMetrics{Upstreams: g.conc.snapshot(), Cooldowns: g.fail.snapshot(now)}
+}
+
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/v1/models" && r.Method == "GET":
