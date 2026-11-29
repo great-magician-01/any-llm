@@ -124,6 +124,14 @@ const columns = computed<DataTableColumns<ExtKey>>(() => [
       : h('span', { style: 'color: var(--text-4)' }, '不限'),
   },
   {
+    title: '每分钟请求上限',
+    key: 'rpm_limit',
+    width: colW.value.rpmLimit,
+    render: (row) => row.rpm_limit > 0
+      ? h('span', { class: 'mono' }, formatInt(row.rpm_limit))
+      : h('span', { style: 'color: var(--text-4)' }, '不限'),
+  },
+  {
     title: '模型限制',
     key: 'allowed_models',
     width: colW.value.allowed,
@@ -424,6 +432,9 @@ onMounted(load)
             <n-form-item label="单月 token 上限（0 = 不限）">
               <n-input-number v-model:value="createForm.monthly_token_limit" :min="0" :step="10000" style="width: 100%" />
             </n-form-item>
+            <n-form-item label="每分钟请求上限 RPM（0 = 不限）">
+              <n-input-number v-model:value="createForm.rpm_limit" :min="0" :step="10" style="width: 100%" />
+            </n-form-item>
             <n-form-item label="可用模型（留空 = 不限）">
               <n-select
                 v-model:value="createForm.allowed_models"
@@ -499,6 +510,9 @@ onMounted(load)
           </n-form-item>
           <n-form-item label="单月 token 上限（0 = 不限）">
             <n-input-number v-model:value="editForm.monthly_token_limit" :min="0" :step="10000" style="width: 100%" />
+          </n-form-item>
+          <n-form-item label="每分钟请求上限 RPM（0 = 不限）">
+            <n-input-number v-model:value="editForm.rpm_limit" :min="0" :step="10" style="width: 100%" />
           </n-form-item>
           <n-form-item label="可用模型（留空 = 不限）">
             <n-select

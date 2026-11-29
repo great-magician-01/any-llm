@@ -90,7 +90,7 @@ func TestAdminWriteAfterWriterStopReturns503(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	key, err := store.CreateExtKey(d, "k1", "", 0, 0, nil)
+	key, err := store.CreateExtKey(d, "k1", "", 0, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

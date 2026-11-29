@@ -161,7 +161,7 @@ func spAssertKeepalive(t *testing.T, tc spKeepaliveCase) {
 	g, d := setupGateway(t)
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "slow", BaseURL: slow.URL, APIKey: "sk", Format: "openai"})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "m"})
-	k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 
 	req := httptest.NewRequest("POST", tc.path, strings.NewReader(tc.body))
@@ -303,7 +303,7 @@ func TestStreamSynthesizesMissingContentBlockStart(t *testing.T) {
 		g, d := setupGateway(t)
 		uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "ant", BaseURL: srv.URL, APIKey: "sk-ant", Format: "anthropic"})
 		store.AddModel(d, uid, store.UpstreamModel{ModelName: "claude-x"})
-		k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+		k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 		g.client = upstream.NewClient(http.DefaultClient)
 
 		req := httptest.NewRequest("POST", "/v1/messages", strings.NewReader(`{"model":"ant/claude-x","max_tokens":50,"messages":[{"role":"user","content":"hi"}],"stream":true}`))
@@ -375,7 +375,7 @@ func TestStreamSynthesizesMissingContentBlockStart(t *testing.T) {
 		g, d := setupGateway(t)
 		uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: srv.URL, APIKey: "sk", Format: "openai"})
 		store.AddModel(d, uid, store.UpstreamModel{ModelName: "m"})
-		k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+		k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 		g.client = upstream.NewClient(http.DefaultClient)
 
 		req := httptest.NewRequest("POST", "/v1/messages", strings.NewReader(`{"model":"oai/m","max_tokens":50,"messages":[{"role":"user","content":"hi"}],"stream":true}`))
@@ -573,7 +573,7 @@ func TestStreamMidStreamUpstreamErrorIsNotSwallowed(t *testing.T) {
 			g, d := setupGateway(t)
 			uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "rsp", BaseURL: srv.URL, APIKey: "sk", Format: "responses"})
 			store.AddModel(d, uid, store.UpstreamModel{ModelName: "m"})
-			k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+			k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 			g.client = upstream.NewClient(http.DefaultClient)
 
 			req := httptest.NewRequest("POST", tc.path, strings.NewReader(tc.body))
@@ -791,7 +791,7 @@ func TestStreamMidStreamErrorDetailPassThrough(t *testing.T) {
 		g, d := setupGateway(t)
 		uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "ant", BaseURL: srv.URL, APIKey: "sk", Format: "anthropic"})
 		store.AddModel(d, uid, store.UpstreamModel{ModelName: "m"})
-		k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+		k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 		g.client = upstream.NewClient(http.DefaultClient)
 
 		req := httptest.NewRequest("POST", "/v1/messages",
@@ -820,7 +820,7 @@ func TestStreamMidStreamErrorDetailPassThrough(t *testing.T) {
 		g, d := setupGateway(t)
 		uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "rsp", BaseURL: srv.URL, APIKey: "sk", Format: "responses"})
 		store.AddModel(d, uid, store.UpstreamModel{ModelName: "m"})
-		k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+		k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 		g.client = upstream.NewClient(http.DefaultClient)
 
 		req := httptest.NewRequest("POST", "/v1/responses",

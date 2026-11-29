@@ -71,7 +71,7 @@ func TestStreamClientDisconnectCancelsUpstreamAndReleasesSlot(t *testing.T) {
 	// MaxConcurrent=1：槽位泄漏的话第二个请求必定 429
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: srv.URL, APIKey: "sk", Format: "openai", MaxConcurrent: 1})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "m"})
-	k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 
 	ctx, cancel := context.WithCancel(context.Background())

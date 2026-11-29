@@ -28,7 +28,7 @@ import (
 // 固定日期而不是 time.Now()，才能确定地断言「月首/月末/跨月」三处边界。
 func TestSumTokensWindowMonthBoundaries(t *testing.T) {
 	d := testDB(t)
-	k, err := CreateExtKey(d, "l", "", 0, 0, nil)
+	k, err := CreateExtKey(d, "l", "", 0, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +126,7 @@ func TestSumTokensWindowTodayVersusYesterday(t *testing.T) {
 	for _, ref := range refs {
 		t.Run(ref.name, func(t *testing.T) {
 			d := testDB(t)
-			k, err := CreateExtKey(d, "l", "", 0, 0, nil)
+			k, err := CreateExtKey(d, "l", "", 0, 0, 0, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -212,7 +212,7 @@ func TestSumTokensDayWindowDSTSkew(t *testing.T) {
 	t.Cleanup(func() { time.Local = old })
 
 	d := testDB(t)
-	k, err := CreateExtKey(d, "l", "", 0, 0, nil)
+	k, err := CreateExtKey(d, "l", "", 0, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -53,7 +53,7 @@ func TestStreamNonStreamJSONUpstreamForwardsContent(t *testing.T) {
 		g, d := setupGateway(t)
 		uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "mock", BaseURL: srv.URL, APIKey: "sk", Format: "openai"})
 		store.AddModel(d, uid, store.UpstreamModel{ModelName: "m"})
-		k, _ := store.CreateExtKey(d, "fallback", "", 0, 0, nil)
+		k, _ := store.CreateExtKey(d, "fallback", "", 0, 0, 0, nil)
 		g.client = upstream.NewClient(http.DefaultClient)
 
 		req := httptest.NewRequest("POST", "/v1/chat/completions",
@@ -98,7 +98,7 @@ func TestStreamNonStreamJSONUpstreamForwardsContent(t *testing.T) {
 		g, d := setupGateway(t)
 		uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "mock", BaseURL: srv.URL, APIKey: "sk", Format: "openai"})
 		store.AddModel(d, uid, store.UpstreamModel{ModelName: "m"})
-		k, _ := store.CreateExtKey(d, "fallback-rsp", "", 0, 0, nil)
+		k, _ := store.CreateExtKey(d, "fallback-rsp", "", 0, 0, 0, nil)
 		g.client = upstream.NewClient(http.DefaultClient)
 
 		req := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(
@@ -166,7 +166,7 @@ func TestStreamDetectsNonStreamJSONByContentTypeOnly(t *testing.T) {
 	g, d := setupGateway(t)
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "plain", BaseURL: srv.URL, APIKey: "sk", Format: "openai"})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "m"})
-	k, _ := store.CreateExtKey(d, "plain-ct", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "plain-ct", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 
 	req := httptest.NewRequest("POST", "/v1/chat/completions",

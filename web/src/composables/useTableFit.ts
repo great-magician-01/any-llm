@@ -69,6 +69,7 @@ export const KEYS_FIT_COLUMNS: readonly FitColumn[] = [
   { key: 'enabled', wide: 80, min: 64 },
   { key: 'dailyLimit', wide: 130, min: 96 },
   { key: 'monthlyLimit', wide: 130, min: 96 },
+  { key: 'rpmLimit', wide: 130, min: 96 },
   { key: 'allowed', wide: 110, min: 76 },
   { key: 'usage', wide: 200, min: 160 },
   { key: 'remark', wide: 150, min: 72 },

@@ -9,7 +9,7 @@ import (
 func TestInsertUsageAndSummary(t *testing.T) {
 	d := testDB(t)
 	uid, _ := CreateUpstream(d, &Upstream{Name: "u", BaseURL: "b", APIKey: "k", Format: "openai"})
-	k, _ := CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := CreateExtKey(d, "l", "", 0, 0, 0, nil)
 
 	rec := &UsageRecord{
 		ExtKeyID:         &k.ID,
@@ -400,7 +400,7 @@ func TestUsageModels(t *testing.T) {
 func TestSumTokens(t *testing.T) {
 	d := testDB(t)
 	uid, _ := CreateUpstream(d, &Upstream{Name: "u", BaseURL: "b", APIKey: "k", Format: "openai"})
-	k, _ := CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := CreateExtKey(d, "l", "", 0, 0, 0, nil)
 
 	now := time.Now()
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
@@ -457,9 +457,9 @@ func TestSumTokens(t *testing.T) {
 // 后重建）的 key 不合并成一行，且每行带 ext_key_id 供客户端区分同名行。
 func TestUsageSummaryByGroupKeyName(t *testing.T) {
 	d := testDB(t)
-	named, _ := CreateExtKey(d, "my-app", "", 0, 0, nil)
-	unnamed, _ := CreateExtKey(d, "", "", 0, 0, nil)
-	gone, _ := CreateExtKey(d, "gone-key", "", 0, 0, nil)
+	named, _ := CreateExtKey(d, "my-app", "", 0, 0, 0, nil)
+	unnamed, _ := CreateExtKey(d, "", "", 0, 0, 0, nil)
+	gone, _ := CreateExtKey(d, "gone-key", "", 0, 0, 0, nil)
 	orphan := int64(9999)
 
 	insert := func(extKeyID *int64, total int) {
@@ -479,7 +479,7 @@ func TestUsageSummaryByGroupKeyName(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 软删释放名称后重建同名 key：新旧两行 group_key 相同，靠 ext_key_id 区分
-	reborn, err := CreateExtKey(d, "gone-key", "", 0, 0, nil)
+	reborn, err := CreateExtKey(d, "gone-key", "", 0, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -526,7 +526,7 @@ func TestUsageSummaryByGroupKeyName(t *testing.T) {
 	}
 
 	// 改名随关联即时生效（用量记录不存名称快照）
-	if err := UpdateExtKey(d, named.ID, "renamed", "", true, 0, 0, nil); err != nil {
+	if err := UpdateExtKey(d, named.ID, "renamed", "", true, 0, 0, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	sums, err = UsageSummaryByGroup(d, "key", "", "")

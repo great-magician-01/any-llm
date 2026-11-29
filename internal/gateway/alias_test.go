@@ -37,7 +37,7 @@ func failUpstreamServer(t *testing.T, status int) *httptest.Server {
 func setupAliasGateway(t *testing.T) (*Gateway, *store.ExtKey) {
 	t.Helper()
 	g, d := setupGateway(t)
-	k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 	return g, k
 }
@@ -368,7 +368,7 @@ func TestModelsEndpointIncludesAliases(t *testing.T) {
 	store.CreateAlias(d, &store.ModelAlias{Name: "fixed-gpt", Bindings: []store.AliasBinding{{UpstreamID: uid, ModelName: "gpt-4o"}}})
 	// 无可用绑定的别名不出现
 	store.CreateAlias(d, &store.ModelAlias{Name: "empty-alias", Bindings: nil})
-	k, _ := store.CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "l", "", 0, 0, 0, nil)
 
 	req := httptest.NewRequest("GET", "/v1/models", nil)
 	req.Header.Set("Authorization", "Bearer "+k.Key)

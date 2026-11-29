@@ -153,7 +153,7 @@ func TestCompletionConcurrencyLimit429(t *testing.T) {
 	g, d := setupGateway(t)
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: srv.URL, APIKey: "sk", Format: "openai", MaxConcurrent: 1})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o"})
-	k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 
 	// 测试直接占住唯一的并发槽，模拟上游满载。
@@ -237,7 +237,7 @@ func TestStreamConcurrencyLimit429(t *testing.T) {
 	g, d := setupGateway(t)
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: srv.URL, APIKey: "sk", Format: "openai", MaxConcurrent: 1})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o"})
-	k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 
 	u, _ := store.GetUpstreamByID(d, uid)
@@ -263,7 +263,7 @@ func TestStreamConcurrencyLimit429(t *testing.T) {
 // 覆盖非流式与流式两条释放路径。
 func TestCompletionConcurrencySlotReleased(t *testing.T) {
 	g, d := setupGateway(t)
-	k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 
 	// 非流式：cap 1，连续两请求（第二个成功说明第一个的槽位已释放）。

@@ -72,7 +72,7 @@ func TestQuotaWindowsDistinguishCalendarDayFromMonth(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			// 每个用例一把独立 key（标签唯一），避免用量互相串
-			k, err := store.CreateExtKey(d, tc.name, "", tc.daily, tc.monthly, nil)
+			k, err := store.CreateExtKey(d, tc.name, "", tc.daily, tc.monthly, 0, nil)
 			if err != nil {
 				t.Fatal(err)
 			}
