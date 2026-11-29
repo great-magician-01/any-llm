@@ -122,7 +122,7 @@ func run() int {
 	client := upstream.NewClient(nil)
 	gw := gateway.New(writer.DB, writer, client)
 
-	api := adminapi.NewAPI(writer.DB, writer, client)
+	api := adminapi.NewAPI(writer.DB, writer, client, gw)
 	authM := auth.NewMiddleware(cfg.SessionSecret, cfg.MasterPassword, cfg.SessionTTL)
 	adminHandler := authM.Wrap(api.Handler())
 

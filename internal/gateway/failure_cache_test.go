@@ -363,3 +363,31 @@ func TestFailureCacheTailNotMarked(t *testing.T) {
 		t.Fatalf("failure cache entries=%d want 0: tail/direct candidates must not be marked", len(g.fail.until))
 	}
 }
+
+func TestFailureCacheSnapshotSortsAndExpires(t *testing.T) {
+	c := newFailureCache()
+	t0 := time.Date(2026, 11, 29, 13, 0, 0, 0, time.Local)
+	targets := []*store.AliasTarget{
+		{Upstream: &store.Upstream{ID: 2, Name: "u2"}, ModelName: "b"},
+		{Upstream: &store.Upstream{ID: 1, Name: "u1"}, ModelName: "z"},
+		{Upstream: &store.Upstream{ID: 1, Name: "u1"}, ModelName: "a"},
+	}
+	for _, target := range targets {
+		c.mark(target, errors.New("boom"), t0, true)
+	}
+	got := c.snapshot(t0.Add(10 * time.Second))
+	if len(got) != 3 {
+		t.Fatalf("snapshot=%+v", got)
+	}
+	if got[0].UpstreamID != 1 || got[0].Model != "a" || got[1].Model != "z" || got[2].UpstreamID != 2 {
+		t.Fatalf("snapshot order=%+v", got)
+	}
+	for _, item := range got {
+		if item.RemainingMS != int64((50*time.Second).Milliseconds()) || !item.Until.Equal(t0.Add(failureCacheTTL)) {
+			t.Fatalf("cooldown timing=%+v", item)
+		}
+	}
+	if got := c.snapshot(t0.Add(failureCacheTTL)); len(got) != 0 || len(c.until) != 0 {
+		t.Fatalf("expired snapshot=%+v cache=%v", got, c.until)
+	}
+}

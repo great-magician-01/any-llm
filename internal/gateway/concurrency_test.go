@@ -298,3 +298,64 @@ func TestCompletionConcurrencySlotReleased(t *testing.T) {
 		}
 	}
 }
+
+func TestConcManagerSnapshotTracksUnlimitedAndLimitChanges(t *testing.T) {
+	m := newConcManager()
+	unlimited := &store.Upstream{ID: 41, MaxConcurrent: 0}
+	rel1, ok := m.tryAcquire(unlimited)
+	if !ok {
+		t.Fatal("unlimited acquire should succeed")
+	}
+	rel2, _ := m.tryAcquire(unlimited)
+	limited := &store.Upstream{ID: 42, MaxConcurrent: 2}
+	limitedRel1, _ := m.tryAcquire(limited)
+	limitedRel2, _ := m.tryAcquire(limited)
+	if _, ok := m.tryAcquire(limited); ok {
+		t.Fatal("third limited acquire should fail")
+	}
+
+	states := m.snapshot()
+	if len(states) != 2 || states[0].UpstreamID != 41 || states[0].InFlight != 2 || states[0].Limit != 0 ||
+		states[1].UpstreamID != 42 || states[1].InFlight != 2 || states[1].Limit != 2 {
+		t.Fatalf("snapshot=%+v", states)
+	}
+	rel1()
+	rel1() // 幂等释放不能多减计数
+	states = m.snapshot()
+	if states[0].InFlight != 1 {
+		t.Fatalf("unlimited in_flight=%d want 1", states[0].InFlight)
+	}
+
+	// 调低上限只重建信号量，不打断旧请求；新槽与两个旧槽都计入真实在途数。
+	lowered := &store.Upstream{ID: 42, MaxConcurrent: 1}
+	newRel, ok := m.tryAcquire(lowered)
+	if !ok {
+		t.Fatal("new empty semaphore capacity 1 should accept one acquire")
+	}
+	states = m.snapshot()
+	if states[1].InFlight != 3 || states[1].Limit != 1 {
+		t.Fatalf("after limit change snapshot=%+v", states[1])
+	}
+	limitedRel1()
+	limitedRel2()
+	newRel()
+	rel2()
+	states = m.snapshot()
+	if states[0].InFlight != 0 || states[1].InFlight != 0 {
+		t.Fatalf("all releases should zero in-flight counts: %+v", states)
+	}
+}
+
+func TestConcManagerSnapshotReleasesExactlyOnce(t *testing.T) {
+	m := newConcManager()
+	u := &store.Upstream{ID: 43, MaxConcurrent: 1}
+	rel, _ := m.tryAcquire(u)
+	if got := m.snapshot()[0].InFlight; got != 1 {
+		t.Fatalf("in_flight=%d want 1", got)
+	}
+	rel()
+	rel()
+	if got := m.snapshot()[0].InFlight; got != 0 {
+		t.Fatalf("in_flight after double release=%d want 0", got)
+	}
+}
