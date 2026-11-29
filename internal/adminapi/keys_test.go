@@ -58,7 +58,7 @@ func TestCreateKeyInvalidJSON(t *testing.T) {
 
 func TestKeyNameUnique(t *testing.T) {
 	a, d := setupAPI(t)
-	store.CreateExtKey(d, "taken", "", 0, 0, nil)
+	store.CreateExtKey(d, "taken", "", 0, 0, 0, nil)
 
 	// 建同名 key：400，且不落库
 	body, _ := json.Marshal(map[string]any{"label": "taken"})
@@ -73,7 +73,7 @@ func TestKeyNameUnique(t *testing.T) {
 	}
 
 	// 改成占用中的名字：400，原名保留
-	other, _ := store.CreateExtKey(d, "other", "", 0, 0, nil)
+	other, _ := store.CreateExtKey(d, "other", "", 0, 0, 0, nil)
 	body, _ = json.Marshal(map[string]any{"label": "taken"})
 	req = httptest.NewRequest("PUT", "/api/admin/keys/"+strconv.FormatInt(other.ID, 10), bytes.NewReader(body))
 	w = httptest.NewRecorder()
@@ -97,7 +97,7 @@ func TestKeyNameUnique(t *testing.T) {
 
 func TestListKeysFullKey(t *testing.T) {
 	a, d := setupAPI(t)
-	k, _ := store.CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "l", "", 0, 0, 0, nil)
 	req := httptest.NewRequest("GET", "/api/admin/keys", nil)
 	w := httptest.NewRecorder()
 	a.Handler().ServeHTTP(w, req)
@@ -119,7 +119,7 @@ func TestListKeysFullKey(t *testing.T) {
 
 func TestDeleteKey(t *testing.T) {
 	a, d := setupAPI(t)
-	k, _ := store.CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "l", "", 0, 0, 0, nil)
 	req := httptest.NewRequest("DELETE", "/api/admin/keys/"+strconv.FormatInt(k.ID, 10), nil)
 	w := httptest.NewRecorder()
 	a.Handler().ServeHTTP(w, req)
@@ -134,7 +134,7 @@ func TestDeleteKey(t *testing.T) {
 
 func TestUpdateKeyLimits(t *testing.T) {
 	a, d := setupAPI(t)
-	k, _ := store.CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "l", "", 0, 0, 0, nil)
 	body, _ := json.Marshal(map[string]any{
 		"daily_token_limit":   1000,
 		"monthly_token_limit": 50000,
@@ -161,7 +161,7 @@ func TestUpdateKeyLimits(t *testing.T) {
 
 func TestUpdateKeyNegativeLimitRejected(t *testing.T) {
 	a, d := setupAPI(t)
-	k, _ := store.CreateExtKey(d, "l", "", 100, 200, nil)
+	k, _ := store.CreateExtKey(d, "l", "", 100, 200, 0, nil)
 	body, _ := json.Marshal(map[string]any{"daily_token_limit": -5})
 	req := httptest.NewRequest("PUT", "/api/admin/keys/"+strconv.FormatInt(k.ID, 10), bytes.NewReader(body))
 	w := httptest.NewRecorder()
@@ -178,7 +178,7 @@ func TestUpdateKeyNegativeLimitRejected(t *testing.T) {
 
 func TestUpdateKeyPartialNoChange(t *testing.T) {
 	a, d := setupAPI(t)
-	k, _ := store.CreateExtKey(d, "l", "keep-me", 100, 200, nil)
+	k, _ := store.CreateExtKey(d, "l", "keep-me", 100, 200, 0, nil)
 	// Only send label; limits and remark must be preserved
 	body, _ := json.Marshal(map[string]any{"label": "only-label"})
 	req := httptest.NewRequest("PUT", "/api/admin/keys/"+strconv.FormatInt(k.ID, 10), bytes.NewReader(body))
@@ -226,7 +226,7 @@ func TestCreateKeyAllowedModels(t *testing.T) {
 
 func TestUpdateKeyAllowedModels(t *testing.T) {
 	a, d := setupAPI(t)
-	k, _ := store.CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "l", "", 0, 0, 0, nil)
 
 	// 设置白名单
 	body, _ := json.Marshal(map[string]any{"allowed_models": []string{"gpt"}})
@@ -270,7 +270,7 @@ func TestUpdateKeyAllowedModels(t *testing.T) {
 
 func TestUpdateKeyAllowedModelsRejected(t *testing.T) {
 	a, d := setupAPI(t)
-	k, _ := store.CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "l", "", 0, 0, 0, nil)
 
 	tooLong := strings.Repeat("m", 257)
 	body, _ := json.Marshal(map[string]any{"allowed_models": []string{tooLong}})
@@ -283,5 +283,82 @@ func TestUpdateKeyAllowedModelsRejected(t *testing.T) {
 	got, _ := store.GetExtKeyByID(d, k.ID)
 	if got.AllowedModels != nil {
 		t.Fatalf("allowlist changed on rejected update: %v", got.AllowedModels)
+	}
+}
+
+// TestKeyRPMLimit 每分钟请求上限：创建/更新落库并回显；部分更新不传 rpm_limit
+// 时保留现值；负数在创建与更新两侧都 400。
+func TestKeyRPMLimit(t *testing.T) {
+	a, d := setupAPI(t)
+
+	// 创建携带 rpm_limit：落库 + 回显
+	body, _ := json.Marshal(map[string]any{"label": "rpm-key", "rpm_limit": 120})
+	req := httptest.NewRequest("POST", "/api/admin/keys", bytes.NewReader(body))
+	w := httptest.NewRecorder()
+	a.Handler().ServeHTTP(w, req)
+	if w.Code != 200 {
+		t.Fatalf("create status=%d body=%s", w.Code, w.Body.String())
+	}
+	var resp map[string]any
+	json.Unmarshal(w.Body.Bytes(), &resp)
+	if resp["rpm_limit"] != float64(120) {
+		t.Fatalf("rpm_limit not echoed: %v", resp["rpm_limit"])
+	}
+	list, _ := store.ListExtKeys(d)
+	if len(list) != 1 || list[0].RPMLimit != 120 {
+		t.Fatalf("persisted=%+v", list)
+	}
+	id := list[0].ID
+
+	// 部分更新只改 rpm_limit；再部分更新不传它，现值保留
+	body, _ = json.Marshal(map[string]any{"rpm_limit": 30})
+	req = httptest.NewRequest("PUT", "/api/admin/keys/"+strconv.FormatInt(id, 10), bytes.NewReader(body))
+	w = httptest.NewRecorder()
+	a.Handler().ServeHTTP(w, req)
+	if w.Code != 200 {
+		t.Fatalf("update status=%d body=%s", w.Code, w.Body.String())
+	}
+	body, _ = json.Marshal(map[string]any{"label": "rpm-key-2"})
+	req = httptest.NewRequest("PUT", "/api/admin/keys/"+strconv.FormatInt(id, 10), bytes.NewReader(body))
+	w = httptest.NewRecorder()
+	a.Handler().ServeHTTP(w, req)
+	if w.Code != 200 {
+		t.Fatalf("partial status=%d body=%s", w.Code, w.Body.String())
+	}
+	got, _ := store.GetExtKeyByID(d, id)
+	if got.RPMLimit != 30 {
+		t.Fatalf("partial update should keep rpm_limit: %+v", got)
+	}
+
+	// 显式清 0 = 恢复不限
+	body, _ = json.Marshal(map[string]any{"rpm_limit": 0})
+	req = httptest.NewRequest("PUT", "/api/admin/keys/"+strconv.FormatInt(id, 10), bytes.NewReader(body))
+	w = httptest.NewRecorder()
+	a.Handler().ServeHTTP(w, req)
+	if w.Code != 200 {
+		t.Fatalf("clear status=%d body=%s", w.Code, w.Body.String())
+	}
+	got, _ = store.GetExtKeyByID(d, id)
+	if got.RPMLimit != 0 {
+		t.Fatalf("cleared rpm_limit=%d want 0", got.RPMLimit)
+	}
+
+	// 负数：创建与更新都 400，且不落库
+	body, _ = json.Marshal(map[string]any{"label": "neg", "rpm_limit": -1})
+	req = httptest.NewRequest("POST", "/api/admin/keys", bytes.NewReader(body))
+	w = httptest.NewRecorder()
+	a.Handler().ServeHTTP(w, req)
+	if w.Code != 400 {
+		t.Fatalf("negative create status=%d want 400", w.Code)
+	}
+	body, _ = json.Marshal(map[string]any{"rpm_limit": -5})
+	req = httptest.NewRequest("PUT", "/api/admin/keys/"+strconv.FormatInt(id, 10), bytes.NewReader(body))
+	w = httptest.NewRecorder()
+	a.Handler().ServeHTTP(w, req)
+	if w.Code != 400 {
+		t.Fatalf("negative update status=%d want 400", w.Code)
+	}
+	if list, _ := store.ListExtKeys(d); len(list) != 1 {
+		t.Fatalf("rejected writes must not persist: len=%d", len(list))
 	}
 }

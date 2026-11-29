@@ -146,6 +146,9 @@ type ExtKey struct {
 	Enabled           bool   `json:"enabled"`
 	DailyTokenLimit   int    `json:"daily_token_limit"`
 	MonthlyTokenLimit int    `json:"monthly_token_limit"`
+	// RPMLimit 该 key 每分钟允许通过的请求数上限（滑动窗口）；0 = 不限。
+	// 由网关在鉴权后按 key ID 的内存窗口强制执行，超限回 429。
+	RPMLimit int `json:"rpm_limit"`
 	// AllowedModels 限定该 key 可用的对外模型名（别名或 upstream/model）。
 	// nil/空 = 不限制。仅精确匹配。
 	AllowedModels []string   `json:"allowed_models"`

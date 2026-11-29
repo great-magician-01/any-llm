@@ -52,7 +52,7 @@ func TestGatewayAuth_HeaderPrecedenceAndErrorKinds(t *testing.T) {
 	g, d := setupGateway(t)
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: up.URL, APIKey: "sk-up", Format: "openai"})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o"})
-	k, _ := store.CreateExtKey(d, "auth-matrix", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "auth-matrix", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 
 	// 格式合法但库里没有的 key；IsValidKeyFormat 只校验前缀（新旧两个都收），
@@ -145,7 +145,7 @@ func TestGatewayAuth_ModelsEndpointUsesSameExtraction(t *testing.T) {
 	g, d := setupGateway(t)
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: "https://example.invalid", APIKey: "sk", Format: "openai"})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o"})
-	k, _ := store.CreateExtKey(d, "models-auth", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "models-auth", "", 0, 0, 0, nil)
 
 	cases := []struct {
 		name        string
@@ -222,11 +222,11 @@ func TestGatewayAuth_DisabledKeyIsIndistinguishable(t *testing.T) {
 	g, d := setupGateway(t)
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: up.URL, APIKey: "sk-up", Format: "openai"})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o"})
-	k, _ := store.CreateExtKey(d, "disabled-key", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "disabled-key", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 
 	// 通过 store 更新为禁用（enabled=false）。
-	if err := store.UpdateExtKey(d, k.ID, k.Label, "", false, 0, 0, nil); err != nil {
+	if err := store.UpdateExtKey(d, k.ID, k.Label, "", false, 0, 0, 0, nil); err != nil {
 		t.Fatalf("disable key: %v", err)
 	}
 

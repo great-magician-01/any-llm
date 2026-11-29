@@ -29,6 +29,7 @@ function key(over: Partial<ExtKey> = {}): ExtKey {
     enabled: true,
     daily_token_limit: 0,
     monthly_token_limit: 0,
+    rpm_limit: 0,
     allowed_models: [],
     ...over,
   }
@@ -57,7 +58,7 @@ function mount(keys: ExtKey[] = []) {
 describe('useKeyForms 纯函数', () => {
   // 规则：零值表单表示「不限额度、不限模型」——默认值不能是 undefined（后端按 0 处理）
   it('emptyKeyCreateForm 给出零值表单（额度 0 = 不限、白名单空 = 不限）', () => {
-    expect(emptyKeyCreateForm()).toEqual({ label: '', remark: '', daily_token_limit: 0, monthly_token_limit: 0, allowed_models: [] })
+    expect(emptyKeyCreateForm()).toEqual({ label: '', remark: '', daily_token_limit: 0, monthly_token_limit: 0, rpm_limit: 0, allowed_models: [] })
   })
 
   // 规则：重名判定只 trim 库里的 label，传入的 label 由调用方先 trim
@@ -110,6 +111,7 @@ describe('useKeyForms 新增', () => {
     f.createForm.value.remark = '  备注  '
     f.createForm.value.daily_token_limit = 1000
     f.createForm.value.monthly_token_limit = 20000
+    f.createForm.value.rpm_limit = 60
     f.createForm.value.allowed_models = ['up/model', 'alias']
     await f.saveCreate()
 
@@ -120,6 +122,7 @@ describe('useKeyForms 新增', () => {
       remark: '备注',
       daily_token_limit: 1000,
       monthly_token_limit: 20000,
+      rpm_limit: 60,
       allowed_models: ['up/model', 'alias'],
     })
     expect(f.newlyCreatedKey.value).toBe('all-sk-new')
@@ -185,13 +188,13 @@ describe('useKeyForms 新增', () => {
 describe('useKeyForms 编辑', () => {
   // 规则：编辑表单要用当前行的值填充（白名单缺省按空数组）
   it('openEdit 用行数据填充表单并打开弹窗', () => {
-    const row = key({ id: 3, label: 'app', remark: 'r', enabled: false, daily_token_limit: 7, monthly_token_limit: 8, allowed_models: ['m'] })
+    const row = key({ id: 3, label: 'app', remark: 'r', enabled: false, daily_token_limit: 7, monthly_token_limit: 8, rpm_limit: 9, allowed_models: ['m'] })
     const f = mount([row])
     f.openEdit(row)
 
     expect(f.editing.value).toEqual(row)
     expect(f.showEditModal.value).toBe(true)
-    expect(f.editForm.value).toEqual({ label: 'app', remark: 'r', enabled: false, daily_token_limit: 7, monthly_token_limit: 8, allowed_models: ['m'] })
+    expect(f.editForm.value).toEqual({ label: 'app', remark: 'r', enabled: false, daily_token_limit: 7, monthly_token_limit: 8, rpm_limit: 9, allowed_models: ['m'] })
     expect(ensureCalls).toBe(1)
   })
 
@@ -244,6 +247,7 @@ describe('useKeyForms 编辑', () => {
     f.editForm.value.enabled = false
     f.editForm.value.daily_token_limit = 5
     f.editForm.value.monthly_token_limit = 6
+    f.editForm.value.rpm_limit = 30
     f.editForm.value.allowed_models = ['a/b']
     await f.saveEdit()
 
@@ -253,6 +257,7 @@ describe('useKeyForms 编辑', () => {
       enabled: false,
       daily_token_limit: 5,
       monthly_token_limit: 6,
+      rpm_limit: 30,
       allowed_models: ['a/b'],
     })
   })

@@ -35,7 +35,7 @@ func TestModelsEndpoint(t *testing.T) {
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "my-openai", BaseURL: "b", APIKey: "k", Format: "openai"})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o"})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o-mini"})
-	k, _ := store.CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "l", "", 0, 0, 0, nil)
 
 	req := httptest.NewRequest("GET", "/v1/models", nil)
 	req.Header.Set("Authorization", "Bearer "+k.Key)
@@ -92,7 +92,7 @@ func TestModelsEndpointFilteredByAllowedModels(t *testing.T) {
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o"})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o-mini"})
 	store.CreateAlias(d, &store.ModelAlias{Name: "fast", Bindings: []store.AliasBinding{{UpstreamID: uid, ModelName: "gpt-4o"}}})
-	k, _ := store.CreateExtKey(d, "restricted", "", 0, 0, []string{"oai/gpt-4o", "fast"})
+	k, _ := store.CreateExtKey(d, "restricted", "", 0, 0, 0, []string{"oai/gpt-4o", "fast"})
 
 	req := httptest.NewRequest("GET", "/v1/models", nil)
 	req.Header.Set("Authorization", "Bearer "+k.Key)
@@ -131,7 +131,7 @@ func TestAuthMissingKey(t *testing.T) {
 
 func TestAuthInvalidKey(t *testing.T) {
 	g, d := setupGateway(t)
-	store.CreateExtKey(d, "l", "", 0, 0, nil)
+	store.CreateExtKey(d, "l", "", 0, 0, 0, nil)
 	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"x/y","messages":[]}`))
 	req.Header.Set("Authorization", "Bearer all-sk-invalid")
 	w := httptest.NewRecorder()
@@ -143,7 +143,7 @@ func TestAuthInvalidKey(t *testing.T) {
 
 func TestRouteModelNotFound(t *testing.T) {
 	g, d := setupGateway(t)
-	k, _ := store.CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "l", "", 0, 0, 0, nil)
 	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"nonexistent/model","messages":[]}`))
 	req.Header.Set("Authorization", "Bearer "+k.Key)
 	w := httptest.NewRecorder()
@@ -155,7 +155,7 @@ func TestRouteModelNotFound(t *testing.T) {
 
 func TestRouteInvalidModelFormat(t *testing.T) {
 	g, d := setupGateway(t)
-	k, _ := store.CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "l", "", 0, 0, 0, nil)
 	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"nomodelslash","messages":[]}`))
 	req.Header.Set("Authorization", "Bearer "+k.Key)
 	w := httptest.NewRecorder()
@@ -174,7 +174,7 @@ func TestRouteDisabledUpstream(t *testing.T) {
 	if err := store.UpdateUpstream(d, u); err != nil {
 		t.Fatal(err)
 	}
-	k, _ := store.CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "l", "", 0, 0, 0, nil)
 	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"off/m","messages":[]}`))
 	req.Header.Set("Authorization", "Bearer "+k.Key)
 	w := httptest.NewRecorder()
@@ -202,7 +202,7 @@ func TestModelsEndpointExcludesDisabled(t *testing.T) {
 	if err := store.UpdateUpstream(d, u); err != nil {
 		t.Fatal(err)
 	}
-	k, _ := store.CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "l", "", 0, 0, 0, nil)
 
 	req := httptest.NewRequest("GET", "/v1/models", nil)
 	req.Header.Set("Authorization", "Bearer "+k.Key)
@@ -247,7 +247,7 @@ func TestModelsEndpointUsesActiveProfile(t *testing.T) {
 	if err := store.UpdateUpstream(d, u); err != nil {
 		t.Fatal(err)
 	}
-	k, _ := store.CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "l", "", 0, 0, 0, nil)
 
 	list := func() map[string]bool {
 		req := httptest.NewRequest("GET", "/v1/models", nil)
@@ -292,7 +292,7 @@ func TestRouteExpiredUpstream(t *testing.T) {
 	if err := store.UpdateUpstream(d, u); err != nil {
 		t.Fatal(err)
 	}
-	k, _ := store.CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "l", "", 0, 0, 0, nil)
 	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"old/m","messages":[]}`))
 	req.Header.Set("Authorization", "Bearer "+k.Key)
 	w := httptest.NewRecorder()
@@ -325,7 +325,7 @@ func TestModelsEndpointExcludesExpired(t *testing.T) {
 	if !u.Enabled {
 		t.Fatal("expiry must not touch enabled")
 	}
-	k, _ := store.CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "l", "", 0, 0, 0, nil)
 
 	req := httptest.NewRequest("GET", "/v1/models", nil)
 	req.Header.Set("Authorization", "Bearer "+k.Key)
@@ -370,7 +370,7 @@ func TestExtKeyDailyTokenLimitExceeded(t *testing.T) {
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: "b", APIKey: "k", Format: "openai"})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o"})
 	// key with daily limit of 100, already used 100
-	k, _ := store.CreateExtKey(d, "l", "", 100, 0, nil)
+	k, _ := store.CreateExtKey(d, "l", "", 100, 0, 0, nil)
 	store.InsertUsage(d, &store.UsageRecord{
 		ExtKeyID: &k.ID, UpstreamID: &uid, UpstreamName: "oai", Model: "gpt-4o",
 		InFormat: "openai", UpFormat: "openai", TotalTokens: 100, Status: "ok",
@@ -391,7 +391,7 @@ func TestExtKeyMonthlyTokenLimitExceeded(t *testing.T) {
 	g, d := setupGateway(t)
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: "b", APIKey: "k", Format: "openai"})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o"})
-	k, _ := store.CreateExtKey(d, "l", "", 0, 50, nil)
+	k, _ := store.CreateExtKey(d, "l", "", 0, 50, 0, nil)
 	store.InsertUsage(d, &store.UsageRecord{
 		ExtKeyID: &k.ID, UpstreamID: &uid, UpstreamName: "oai", Model: "gpt-4o",
 		InFormat: "openai", UpFormat: "openai", TotalTokens: 50, Status: "ok",
@@ -409,7 +409,7 @@ func TestUpstreamDailyTokenLimitExceeded(t *testing.T) {
 	g, d := setupGateway(t)
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: "b", APIKey: "k", Format: "openai", DailyTokenLimit: 100})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o"})
-	k, _ := store.CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "l", "", 0, 0, 0, nil)
 	store.InsertUsage(d, &store.UsageRecord{
 		ExtKeyID: &k.ID, UpstreamID: &uid, UpstreamName: "oai", Model: "gpt-4o",
 		InFormat: "openai", UpFormat: "openai", TotalTokens: 100, Status: "ok",
@@ -433,7 +433,7 @@ func TestTokenLimitNotExceeded(t *testing.T) {
 	g, d := setupGateway(t)
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: srv.URL, APIKey: "k", Format: "openai", DailyTokenLimit: 1000})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o"})
-	k, _ := store.CreateExtKey(d, "l", "", 1000, 5000, nil)
+	k, _ := store.CreateExtKey(d, "l", "", 1000, 5000, 0, nil)
 	store.InsertUsage(d, &store.UsageRecord{
 		ExtKeyID: &k.ID, UpstreamID: &uid, UpstreamName: "oai", Model: "gpt-4o",
 		InFormat: "openai", UpFormat: "openai", TotalTokens: 50, Status: "ok",
@@ -458,7 +458,7 @@ func TestModelNotAllowedForRestrictedKey(t *testing.T) {
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: "b", APIKey: "k", Format: "openai"})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o"})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o-mini"})
-	k, _ := store.CreateExtKey(d, "restricted", "", 0, 0, []string{"oai/gpt-4o"})
+	k, _ := store.CreateExtKey(d, "restricted", "", 0, 0, 0, []string{"oai/gpt-4o"})
 
 	for _, tc := range []struct{ path, body string }{
 		{"/v1/chat/completions", `{"model":"oai/gpt-4o-mini","messages":[]}`},
@@ -500,7 +500,7 @@ func TestModelAllowedForRestrictedKey(t *testing.T) {
 	g, d := setupGateway(t)
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: srv.URL, APIKey: "k", Format: "openai"})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o"})
-	k, _ := store.CreateExtKey(d, "restricted", "", 0, 0, []string{"oai/gpt-4o"})
+	k, _ := store.CreateExtKey(d, "restricted", "", 0, 0, 0, []string{"oai/gpt-4o"})
 	g.client = upstream.NewClient(http.DefaultClient)
 	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"oai/gpt-4o","messages":[{"role":"user","content":"hi"}],"max_tokens":50}`))
 	req.Header.Set("Authorization", "Bearer "+k.Key)
@@ -524,7 +524,7 @@ func TestAllowedModelsMatchPublicName(t *testing.T) {
 		{"oai/gpt-4o", "fast"}, // 只列直连名 → 别名被拒
 	} {
 		// 名称取白名单条目：同一 DB 里要建两个 key，名称不能重复
-		k, _ := store.CreateExtKey(d, tc.allow, "", 0, 0, []string{tc.allow})
+		k, _ := store.CreateExtKey(d, tc.allow, "", 0, 0, 0, []string{tc.allow})
 		req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"`+tc.model+`","messages":[]}`))
 		req.Header.Set("Authorization", "Bearer "+k.Key)
 		w := httptest.NewRecorder()
@@ -563,7 +563,7 @@ func postCompletion(g *Gateway, key, modelName string) int {
 // 失效失效漏了的话，这里读到的是内存里的旧 enabled=true。
 func TestKeyDisableInvalidatesAuthCache(t *testing.T) {
 	g, d := setupGateway(t)
-	k, _ := store.CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "l", "", 0, 0, 0, nil)
 
 	listModels := func() int {
 		req := httptest.NewRequest("GET", "/v1/models", nil)
@@ -576,7 +576,7 @@ func TestKeyDisableInvalidatesAuthCache(t *testing.T) {
 		t.Fatalf("first request status=%d want 200", code)
 	}
 	cur, _ := store.GetExtKeyByID(d, k.ID)
-	if err := store.UpdateExtKey(d, k.ID, cur.Label, cur.Remark, false, cur.DailyTokenLimit, cur.MonthlyTokenLimit, cur.AllowedModels); err != nil {
+	if err := store.UpdateExtKey(d, k.ID, cur.Label, cur.Remark, false, cur.DailyTokenLimit, cur.MonthlyTokenLimit, cur.RPMLimit, cur.AllowedModels); err != nil {
 		t.Fatal(err)
 	}
 	if code := listModels(); code != 401 {
@@ -591,7 +591,7 @@ func TestUpstreamDisableInvalidatesAliasCache(t *testing.T) {
 	g.client = upstream.NewClient(http.DefaultClient)
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: srv.URL, APIKey: "k", Format: "openai"})
 	store.CreateAlias(d, &store.ModelAlias{Name: "fast", Bindings: []store.AliasBinding{{UpstreamID: uid, ModelName: "gpt-4o"}}})
-	k, _ := store.CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "l", "", 0, 0, 0, nil)
 
 	if code := postCompletion(g, k.Key, "fast"); code != 200 {
 		t.Fatalf("alias request status=%d want 200, body missing fake upstream?", code)
@@ -616,7 +616,7 @@ func TestUpstreamDisableInvalidatesDirectRouteCache(t *testing.T) {
 	g, d := setupGateway(t)
 	g.client = upstream.NewClient(http.DefaultClient)
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: srv.URL, APIKey: "k", Format: "openai"})
-	k, _ := store.CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "l", "", 0, 0, 0, nil)
 
 	if code := postCompletion(g, k.Key, "oai/gpt-4o"); code != 200 {
 		t.Fatalf("direct request status=%d want 200", code)
@@ -648,7 +648,7 @@ func TestCachedReadsDoNotHitDatabase(t *testing.T) {
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: srv.URL, APIKey: "k", Format: "openai"})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o"})
 	store.CreateAlias(d, &store.ModelAlias{Name: "fast", Bindings: []store.AliasBinding{{UpstreamID: uid, ModelName: "gpt-4o"}}})
-	k, _ := store.CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "l", "", 0, 0, 0, nil)
 
 	// 预热：key、别名、内嵌的上游行各读一次进缓存（token 限额均为 0，不查库）
 	if code := postCompletion(g, k.Key, "fast"); code != 200 {
@@ -670,7 +670,7 @@ func TestModelsEndpointEmptyListEncodesArray(t *testing.T) {
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "my-openai", BaseURL: "b", APIKey: "k", Format: "openai"})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o"})
 	// 白名单匹配不到任何模型
-	k, _ := store.CreateExtKey(d, "l", "", 0, 0, []string{"other/nope"})
+	k, _ := store.CreateExtKey(d, "l", "", 0, 0, 0, []string{"other/nope"})
 
 	req := httptest.NewRequest("GET", "/v1/models", nil)
 	req.Header.Set("Authorization", "Bearer "+k.Key)
@@ -698,7 +698,7 @@ func TestRouteDuplicateNamePrefersEnabled(t *testing.T) {
 	defer srv.Close()
 
 	g, d := setupGateway(t)
-	k, _ := store.CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "l", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 
 	// 先建禁用行（低 id），再建启用行（高 id，指向可达的假上游）

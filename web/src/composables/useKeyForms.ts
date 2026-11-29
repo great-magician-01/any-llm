@@ -11,6 +11,7 @@ export interface KeyCreateForm {
   remark: string
   daily_token_limit: number
   monthly_token_limit: number
+  rpm_limit: number
   allowed_models: string[]
 }
 
@@ -19,7 +20,7 @@ export interface KeyEditForm extends KeyCreateForm {
 }
 
 export function emptyKeyCreateForm(): KeyCreateForm {
-  return { label: '', remark: '', daily_token_limit: 0, monthly_token_limit: 0, allowed_models: [] }
+  return { label: '', remark: '', daily_token_limit: 0, monthly_token_limit: 0, rpm_limit: 0, allowed_models: [] }
 }
 
 // 名称唯一的前端即时提示（以服务端判定为准）：空名不参与；两侧都 trim 后比较，
@@ -69,7 +70,7 @@ export function useKeyForms(keys: Ref<ExtKey[]>, opts: {
       return
     }
     try {
-      const k = await createKey(label, createForm.value.remark.trim(), createForm.value.daily_token_limit, createForm.value.monthly_token_limit, createForm.value.allowed_models)
+      const k = await createKey(label, createForm.value.remark.trim(), createForm.value.daily_token_limit, createForm.value.monthly_token_limit, createForm.value.rpm_limit, createForm.value.allowed_models)
       newlyCreatedKey.value = k.key
       createModalState.value = 'done'
       await opts.reload()
@@ -86,6 +87,7 @@ export function useKeyForms(keys: Ref<ExtKey[]>, opts: {
       enabled: row.enabled,
       daily_token_limit: row.daily_token_limit,
       monthly_token_limit: row.monthly_token_limit,
+      rpm_limit: row.rpm_limit ?? 0,
       allowed_models: row.allowed_models ?? [],
     }
     showEditModal.value = true
@@ -113,6 +115,7 @@ export function useKeyForms(keys: Ref<ExtKey[]>, opts: {
         enabled: editForm.value.enabled,
         daily_token_limit: editForm.value.daily_token_limit,
         monthly_token_limit: editForm.value.monthly_token_limit,
+        rpm_limit: editForm.value.rpm_limit,
         allowed_models: editForm.value.allowed_models,
       })
       showEditModal.value = false

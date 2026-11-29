@@ -166,6 +166,9 @@ var schemaTables = []Table{
 			{Name: "enabled", Type: TypeInt, Default: "1", LateAdd: true},
 			{Name: "daily_token_limit", Type: TypeInt, Default: "0", LateAdd: true},
 			{Name: "monthly_token_limit", Type: TypeInt, Default: "0", LateAdd: true},
+			// 每分钟请求数上限：0 = 不限。纯内存滑动窗口执行（见 gateway/ratelimit.go），
+			// 不落 usage_records——被拒的请求不消耗上游也不产生用量。
+			{Name: "rpm_limit", Type: TypeInt, Default: "0", LateAdd: true},
 			// 按 key 的模型白名单：'' = 不限；否则 JSON 数组文本（对外模型名）
 			{Name: "allowed_models", Type: TypeText, Default: "''", LateAdd: true},
 			{Name: "created_at", Type: TypeTime, Default: "CURRENT_TIMESTAMP"},

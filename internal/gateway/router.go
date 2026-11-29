@@ -21,10 +21,11 @@ type Gateway struct {
 	sessions *SessionStore
 	conc     *concManager
 	fail     *failureCache
+	rpm      *rpmLimiter
 }
 
 func New(sqlDB *sql.DB, writer *db.Writer, client *upstream.Client) *Gateway {
-	return &Gateway{db: sqlDB, writer: writer, client: client, sessions: NewSessionStore(sqlDB, writer, sessionTTL), conc: newConcManager(), fail: newFailureCache()}
+	return &Gateway{db: sqlDB, writer: writer, client: client, sessions: NewSessionStore(sqlDB, writer, sessionTTL), conc: newConcManager(), fail: newFailureCache(), rpm: newRPMLimiter()}
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -75,6 +76,9 @@ func (g *Gateway) handleModels(w http.ResponseWriter, r *http.Request) {
 	// 白名单内的模型（直连名与别名）。
 	k := g.authenticate(w, r, "openai")
 	if k == nil {
+		return
+	}
+	if g.writeRPMError(w, "openai", k) {
 		return
 	}
 
@@ -157,6 +161,11 @@ func (g *Gateway) handleModels(w http.ResponseWriter, r *http.Request) {
 func (g *Gateway) handleCompletion(w http.ResponseWriter, r *http.Request, inFormat string) {
 	k := g.authenticate(w, r, inFormat)
 	if k == nil {
+		return
+	}
+	// RPM 限速在鉴权之后、读体/解析/派发之前：被拒的请求不打上游、不记
+	// usage，也不消耗任何上游并发槽。
+	if g.writeRPMError(w, inFormat, k) {
 		return
 	}
 
@@ -296,6 +305,18 @@ func (g *Gateway) writeLimitError(w http.ResponseWriter, inFormat string, k *sto
 	}
 	logger.Error("gateway: check token limits DB error", "key_id", k.ID, "upstream", upstreamName, "err", err)
 	WriteError(w, 500, inFormat, "failed to check token limits: "+err.Error(), "internal_error")
+	return true
+}
+
+// writeRPMError 按 key 的每分钟请求数上限判定：放行返回 false；超限写 429
+// 并返回 true。0 = 不限（limiter 内部短路）。鉴权通过的每个 /v1 请求都计数
+// （/v1/models 与完成端点同口径）。
+func (g *Gateway) writeRPMError(w http.ResponseWriter, inFormat string, k *store.ExtKey) bool {
+	if g.rpm.allow(k, time.Now()) {
+		return false
+	}
+	logger.Info("rpm limit exceeded", "key_id", k.ID, "key_label", k.Label, "rpm_limit", k.RPMLimit)
+	WriteError(w, 429, inFormat, "requests per minute limit exceeded for API key", "rate_limit_error")
 	return true
 }
 

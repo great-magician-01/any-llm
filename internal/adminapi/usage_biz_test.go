@@ -102,11 +102,11 @@ func TestUsageBiz_KeyAndUpstreamTotals(t *testing.T) {
 	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.Local)
 	prevMonth := monthStart.Add(-time.Hour) // 上个月最后一天 23:00
 
-	k1, err := store.CreateExtKey(d, "biz-k1", "", 0, 0, nil)
+	k1, err := store.CreateExtKey(d, "biz-k1", "", 0, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	k2, err := store.CreateExtKey(d, "biz-k2", "", 0, 0, nil)
+	k2, err := store.CreateExtKey(d, "biz-k2", "", 0, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,22 +184,22 @@ func TestUsageBiz_KeyAndUpstreamTotals(t *testing.T) {
 func TestUsageBiz_SummaryKeyGroupFallback(t *testing.T) {
 	a, d := setupAPI(t)
 
-	labeled, err := store.CreateExtKey(d, "labeled-key", "", 0, 0, nil)
+	labeled, err := store.CreateExtKey(d, "labeled-key", "", 0, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	empty, err := store.CreateExtKey(d, "", "", 0, 0, nil)
+	empty, err := store.CreateExtKey(d, "", "", 0, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	dup1, err := store.CreateExtKey(d, "dup-label", "", 0, 0, nil)
+	dup1, err := store.CreateExtKey(d, "dup-label", "", 0, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := store.DeleteExtKey(d, dup1.ID); err != nil {
 		t.Fatal(err)
 	}
-	dup2, err := store.CreateExtKey(d, "dup-label", "", 0, 0, nil)
+	dup2, err := store.CreateExtKey(d, "dup-label", "", 0, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
