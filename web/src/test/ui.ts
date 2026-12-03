@@ -2,8 +2,10 @@
  * 组件测试的公共 DOM 工具：按「用户看到的文字」定位按钮、填表、选文件。
  *
  * 两个约定：
- *   - 挂载时套上 App.vue 同款的 NConfigProvider(zhCN)：naive-ui 默认 locale 是
- *     enUS，确认框按钮会是 Confirm/Cancel，和真实界面（确认/取消）不一致。
+ *   - 挂载时套上 App.vue 同款的 NConfigProvider(zhCN) + NDialogProvider：naive-ui
+ *     默认 locale 是 enUS，确认框按钮会是 Confirm/Cancel，和真实界面（确认/取消）
+ *     不一致；页面里的 useDialog() 也需要祖先有 n-dialog-provider（App.vue 在根部
+ *     提供了一个）。
  *   - 断言直接打在 document.body 上（组件 attachTo body）：naive-ui 的浮层
  *     （popconfirm、message）teleport 到 body，只看 wrapper 会漏掉它们。
  *
@@ -11,16 +13,16 @@
  */
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { defineComponent, h, nextTick, type Component } from 'vue'
-import naive, { NConfigProvider, dateZhCN, zhCN } from 'naive-ui'
+import naive, { NConfigProvider, NDialogProvider, dateZhCN, zhCN } from 'naive-ui'
 import { createMemoryHistory, createRouter } from 'vue-router'
 
 export type AnyWrapper = VueWrapper<any>
 
 /**
  * 挂载整页组件：装 naive-ui，让模板里的 n-card / n-data-table 等全局组件可用。
- * 同时装一个停在 '/'（classic 侧）的最小 router——视图里的套件感知跳转
- * （useRoute + suitePath）离开路由上下文会直接崩；需要特定路径的场景
- * （如登录页落点契约）由测试自建 router，不走这里。
+ * 同时装一个停在 '/' 的最小 router——视图里的路由跳转（useRoute + router.push）
+ * 离开路由上下文会直接崩；需要特定路径的场景（如登录页落点契约）由测试自建
+ * router，不走这里。
  */
 export function mountPage(component: Component): AnyWrapper {
   const router = createRouter({
@@ -29,7 +31,11 @@ export function mountPage(component: Component): AnyWrapper {
   })
   const Host = defineComponent({
     render: () =>
-      h(NConfigProvider, { locale: zhCN, dateLocale: dateZhCN }, { default: () => h(component) }),
+      h(
+        NConfigProvider,
+        { locale: zhCN, dateLocale: dateZhCN },
+        { default: () => h(NDialogProvider, null, { default: () => h(component) }) },
+      ),
   })
   return mount(Host, { global: { plugins: [naive, router] }, attachTo: document.body })
 }

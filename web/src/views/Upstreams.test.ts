@@ -88,6 +88,24 @@ async function pickConfigFile(content: string): Promise<void> {
   await flush()
 }
 
+/**
+ * 操作列收纳成「编辑 + 更多」后，行内动作都收在下拉里。下拉项不是 <button>
+ * （naive 渲染成 div.n-dropdown-option，点击处理挂在 .n-dropdown-option-body
+ * 上），所以这里先点「更多」再按文案点选项。
+ */
+async function clickMoreItem(label: string): Promise<void> {
+  await clickButton('更多')
+  const items = Array.from(document.body.querySelectorAll('.n-dropdown-option'))
+  const item = items.find(el => (el.textContent ?? '').replace(/\s+/g, '') === label)
+  if (!item) {
+    const labels = items.map(el => (el.textContent ?? '').replace(/\s+/g, ''))
+    throw new Error(`未找到下拉项「${label}」，当前下拉项：${labels.join(' | ')}`)
+  }
+  const body = (item.querySelector('.n-dropdown-option-body') ?? item) as HTMLElement
+  body.click()
+  await flush()
+}
+
 describe('Upstreams 页', () => {
   // 规则：列表默认只查「启用中」，开页即加载余额快照并静默刷新一轮厂商余额
   it('打开页面按「启用中」档位查询，并把上游渲染进表格', async () => {
@@ -162,12 +180,12 @@ describe('Upstreams 页', () => {
     api.on('post', '/upstreams/1/test', { data: { ok: false, reachable: true, status: 401, latency_ms: 12, detail: 'Unauthorized' } })
     api.on('post', '/upstreams/1/test', { data: { ok: false, reachable: false, latency_ms: 5, detail: 'dial tcp: i/o timeout' } })
 
-    await clickButton('测试')
+    await clickMoreItem('测试连通性')
     const authFailed = lastMessage()
     expect(authFailed).toContain('已连通但认证失败（HTTP 401）')
     expect(authFailed).toContain('deepseek')
 
-    await clickButton('测试')
+    await clickMoreItem('测试连通性')
     const unreachable = lastMessage()
 
     // 两种结果必须是不同的文案，且各自带自己的判据
@@ -261,12 +279,12 @@ describe('Upstreams 页', () => {
     api.on('delete', '/upstreams/1', { data: {} })
     const listsBefore = api.callsTo('get', '/upstreams').length
 
-    await clickButton('删除')
+    await clickMoreItem('删除')
     // 二次确认文案就位，此刻还没有发出删除
-    expect(bodyText()).toContain('确定删除？')
+    expect(bodyText()).toContain('确定删除')
     expect(api.callsTo('delete', '/upstreams/1')).toHaveLength(0)
 
-    await clickButton('确认')
+    await clickButton('确认删除')
 
     expect(api.callsTo('delete', '/upstreams/1')).toHaveLength(1)
     expect(api.callsTo('get', '/upstreams').length).toBe(listsBefore + 1)
@@ -276,7 +294,7 @@ describe('Upstreams 页', () => {
   it('删除上游：取消确认时不发请求', async () => {
     await open()
 
-    await clickButton('删除')
+    await clickMoreItem('删除')
     await clickButton('取消')
 
     expect(api.callsTo('delete', '/upstreams/1')).toHaveLength(0)

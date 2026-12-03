@@ -135,22 +135,22 @@ const tipStyle = computed(() => {
 
 <style scoped>
 .cal-card {
-  margin-top: 20px;
-  /* 色阶：暗色（含毛玻璃暗色）走品牌色的亮度递增 ramp（lv3/lv4 直接跟品牌变量，
-     随界面主题换肤）；浅色在下方覆盖。fill 与 background 写在一起：
-     格子（svg rect）吃 fill，图例（span）吃 background，各自忽略用不上的那条。 */
-  --lv0: rgba(148, 163, 184, 0.1);
-  --lv1: #1e3a6e;
-  --lv2: #2a55a3;
-  --lv3: var(--brand);
-  --lv4: var(--brand-hover);
+  margin-top: var(--s5);
+  /* 色阶：由强调色与卡片表面按比例混合出来，随界面主题换肤，不再写死蓝色。
+     fill 与 background 写在一起：格子（svg rect）吃 fill，图例（span）吃 background，
+     各自忽略用不上的那条。 */
+  --lv0: var(--bg-subtle);
+  --lv1: color-mix(in srgb, var(--accent) 28%, var(--bg-elevated));
+  --lv2: color-mix(in srgb, var(--accent) 55%, var(--bg-elevated));
+  --lv3: var(--accent);
+  --lv4: var(--accent-hover);
 }
 .cal-total {
   font-size: 12px;
   color: var(--text-4);
 }
 .cal-total b {
-  color: var(--brand-hover);
+  color: var(--accent-text);
   font-size: 13px;
 }
 .cal-wrap {
@@ -189,18 +189,8 @@ const tipStyle = computed(() => {
   background: var(--lv4);
 }
 .cell:hover {
-  stroke: rgba(148, 163, 184, 0.7);
+  stroke: var(--text-3);
   stroke-width: 1;
-}
-:root[data-theme='light'] .cal-card {
-  --lv0: rgba(15, 23, 42, 0.06);
-  --lv1: #c9dbff;
-  --lv2: #96b8ff;
-  /* lv3/lv4 继续走 .cal-card 里的品牌变量：浅色下的 --brand/--brand-hover 深档
-     恰好就是原写死的 #5b8cff/#4673e8，删掉字面值让 EVA 配色也能跟着换 */
-}
-:root[data-theme='light'] .cell:hover {
-  stroke: rgba(15, 23, 42, 0.35);
 }
 .cal-tip {
   position: absolute;
@@ -208,10 +198,9 @@ const tipStyle = computed(() => {
   min-width: 120px;
   padding: 8px 10px;
   border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--tip-bg);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(6px);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-pop);
   z-index: 5;
 }
 .tip-title {
@@ -238,7 +227,7 @@ const tipStyle = computed(() => {
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 .tip-err {
-  color: #fb7185;
+  color: var(--err);
 }
 .cal-foot {
   margin-top: 8px;

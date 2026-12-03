@@ -3,6 +3,10 @@ withDefaults(defineProps<{ size?: number }>(), { size: 32 })
 </script>
 
 <template>
+  <!--
+    单色品牌标：亮底（--text-1）+ 反色箭头（--bg），任何主题下对比度恒定。
+    旧版是品牌渐变底 + 白箭头，在机体主题（浅色副色）下会糊成一片。
+  -->
   <svg
     class="brand-mark"
     :width="size"
@@ -11,17 +15,10 @@ withDefaults(defineProps<{ size?: number }>(), { size: 32 })
     xmlns="http://www.w3.org/2000/svg"
     aria-hidden="true"
   >
-    <defs>
-      <linearGradient id="brand-bg" x1="0" y1="0" x2="48" y2="48" gradientUnits="userSpaceOnUse">
-        <!-- 渐变端点走品牌变量：跟随界面主题（data-theme）换肤 -->
-        <stop offset="0" style="stop-color: var(--brand)" />
-        <stop offset="1" style="stop-color: var(--brand-2)" />
-      </linearGradient>
-    </defs>
-    <rect width="48" height="48" rx="11" fill="url(#brand-bg)" />
+    <rect width="48" height="48" rx="11" fill="var(--text-1)" />
     <g
       fill="none"
-      stroke="#fff"
+      stroke="var(--bg)"
       stroke-width="3"
       stroke-linecap="round"
       stroke-linejoin="round"
@@ -32,9 +29,9 @@ withDefaults(defineProps<{ size?: number }>(), { size: 32 })
       <path d="M25 24h9.2" />
       <path d="M30.6 19.2 36.5 24l-5.9 4.8" />
     </g>
-    <circle cx="11.3" cy="13.5" r="2.3" fill="#fff" />
-    <circle cx="11.3" cy="24" r="2.3" fill="#fff" />
-    <circle cx="11.3" cy="34.5" r="2.3" fill="#fff" />
+    <circle cx="11.3" cy="13.5" r="2.3" fill="var(--bg)" />
+    <circle cx="11.3" cy="24" r="2.3" fill="var(--bg)" />
+    <circle cx="11.3" cy="34.5" r="2.3" fill="var(--bg)" />
   </svg>
 </template>
 
@@ -43,8 +40,5 @@ withDefaults(defineProps<{ size?: number }>(), { size: 32 })
   display: block;
   flex: none;
   border-radius: 23%;
-  box-shadow:
-    0 2px 10px color-mix(in srgb, var(--brand) 45%, transparent),
-    0 0 18px color-mix(in srgb, var(--brand-2) 25%, transparent);
 }
 </style>

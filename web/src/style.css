@@ -1,255 +1,179 @@
-:root {
-  /* 默认主题：深色（data-theme='dark'）的完整取值。浅色与三个机体主题在下方
-     各自整块覆盖——一个主题同时决定品牌色与表面色（主题注册表见
-     src/utils/themes.ts，themes.test.ts 把关 CSS 与注册表同步）。 */
-  --brand: #5b8cff;
-  --brand-2: #22d3ee;
-  --brand-hover: #7ba3ff;
-  --grad: linear-gradient(135deg, #5b8cff 0%, #22d3ee 100%);
-  /* 品牌衍生色：body 背景光晕、选区、品牌描边 */
-  --bg-glow-1: rgba(91, 140, 255, 0.14);
-  --bg-glow-2: rgba(34, 211, 238, 0.08);
-  --selection: rgba(91, 140, 255, 0.35);
-  --brand-border: rgba(91, 140, 255, 0.4);
-  --bg: #070b14;
-  --surface: #0e1526;
-  --surface-2: #111a2e;
-  --border: rgba(148, 163, 184, 0.18);
-  --border-soft: rgba(148, 163, 184, 0.1);
-  --text: #f1f5f9;
-  --text-2: #cbd5e1;
-  --text-3: #8fa0b8;
-  --text-4: #5b6b82;
-
-  /* 卡片浮起阴影：浅色主题会换成更淡的一档（见下方 data-theme='light' 块） */
-  --shadow: 0 10px 30px rgba(2, 6, 18, 0.35);
-  --shadow-lg: 0 24px 64px rgba(2, 6, 18, 0.6);
-  --shadow-hover: 0 8px 24px rgba(2, 6, 18, 0.5);
-
-  /* 图表浮层底色（BarChart/DonutChart 的 tooltip） */
-  --tip-bg: rgba(10, 15, 26, 0.94);
-
-  /* 代码/工具调用块的底色（对话详情 IrContent 等），浅色主题在下方覆盖 */
-  --code-bg: rgba(2, 6, 18, 0.5);
-
-  /* 共享视图的表面语义变量：玻璃套件在 glass.css 的 .glass-root 上整体换值，
-     视图内不允许再写死这些颜色（合并前两套视图的固定差异值，见 glass.css） */
-  /* 小 chip 底色（Keys/Aliases 的 key-chip / code-chip、Dashboard 的 rank-bar 轨道） */
-  --overlay-1: rgba(148, 163, 184, 0.1);
-  --overlay-2: rgba(148, 163, 184, 0.12);
-  /* 侧栏面板（Conversations 会话列表）：底色 / 毛玻璃 / 会话项左侧分隔条 */
-  --panel-bg: var(--surface-2);
-  --panel-blur: none;
-  --panel-divider: var(--text-4);
-  /* Layout 侧栏：底色与毛玻璃（玻璃侧为 glass.css 的渐变 + --glass-blur） */
-  --sider-bg: linear-gradient(
-    180deg,
-    color-mix(in srgb, var(--brand) 5%, transparent) 0%,
-    rgba(10, 15, 29, 0) 240px
-  );
-  --sider-blur: none;
-  /* 套件切换小按钮：常态/悬停底色与玻璃高光（classic 无高光） */
-  --suite-bg: rgba(148, 163, 184, 0.05);
-  --suite-bg-hover: color-mix(in srgb, var(--brand) 10%, transparent);
-  --suite-glow: none;
-  --suite-glow-hover: none;
-  /* 登录卡表面：classic 是不透明暗卡（浅色主题在下方覆盖），玻璃侧换成材质变量 */
-  --login-card-bg: rgba(14, 21, 38, 0.72);
-  --login-card-border: rgba(148, 163, 184, 0.16);
-  --login-card-radius: 20px;
-  --login-card-shadow:
-    0 24px 64px rgba(2, 6, 18, 0.6),
-    inset 0 1px 0 rgba(255, 255, 255, 0.05);
-  --login-card-blur: blur(18px);
-
-  /* 登录页网格纹理（Login 的 .grid-overlay）：默认细方格，EVA 机体主题换成
-     六边形蜂窝，浅色主题在下方块覆盖深色线 */
-  --grid-image:
-    linear-gradient(rgba(148, 163, 184, 0.05) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(148, 163, 184, 0.05) 1px, transparent 1px);
-  --grid-size: 44px 44px;
-
-  /* body 背景的第三层（见 body 规则）：EVA 机体主题的蜂窝纹理 + 扫描线，默认无 */
-  --bg-pattern: none;
-
-  /* 滚动条（EVA 机体主题染机体温） */
-  --scrollbar-thumb: rgba(148, 163, 184, 0.25);
-  --scrollbar-thumb-hover: rgba(148, 163, 184, 0.4);
-
-  color-scheme: dark;
-}
-
 /*
- * 浅色主题：只覆盖变量和依赖底色的效果。
- * :root 的暗色值保持为默认，方便未执行 JS 时（以及测试环境）仍是暗色外观。
- */
-:root[data-theme='light'] {
-  --bg: #f4f6fb;
-  --surface: #ffffff;
-  --surface-2: #f7f9fc;
-  /* 品牌高亮色在白底上要深一档才够对比 */
-  --brand-hover: #4673e8;
-  --bg-glow-1: rgba(91, 140, 255, 0.1);
-  --bg-glow-2: rgba(34, 211, 238, 0.07);
-  --border: rgba(15, 23, 42, 0.12);
-  --border-soft: rgba(15, 23, 42, 0.08);
-  --text: #0f172a;
-  --text-2: #334155;
-  --text-3: #64748b;
-  --text-4: #94a3b8;
-
-  --shadow: 0 10px 30px rgba(15, 23, 42, 0.08);
-  --shadow-lg: 0 24px 64px rgba(15, 23, 42, 0.1);
-  --shadow-hover: 0 8px 24px rgba(15, 23, 42, 0.12);
-  --tip-bg: rgba(255, 255, 255, 0.96);
-  --code-bg: rgba(15, 23, 42, 0.05);
-  /* 登录页网格换深色细线（原 classic Login.vue 里的浅色覆盖值） */
-  --grid-image:
-    linear-gradient(rgba(15, 23, 42, 0.05) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(15, 23, 42, 0.05) 1px, transparent 1px);
-  /* 登录卡转白（原 classic Login.vue 里的浅色覆盖值） */
-  --login-card-bg: rgba(255, 255, 255, 0.86);
-  --login-card-border: rgba(15, 23, 42, 0.1);
-  --login-card-shadow:
-    0 24px 64px rgba(15, 23, 42, 0.12),
-    inset 0 1px 0 rgba(255, 255, 255, 0.7);
-
-  color-scheme: light;
-}
-
-/*
- * 机体主题（初号机 / 明日香 / 凌波丽）：一套主题 = 品牌色 + 整套表面色 + 专属装饰。
- * 明暗、品牌色、背景 / 卡片 / 描边 / 光晕、文字色阶、代码块底色、阴影、滚动条
- * 一起换，表面与文字取值与 src/utils/themes.ts 的 THEMES 保持同步（themes.test.ts
- * 把关）。装饰件是 NERV 风格的六边形蜂窝纹理（body 背景 + 登录页网格）与页头
- * 标题下的双色警示条纹。三个机体主题都是暗色皮肤，没有 data-theme='light' 的组合块。
+ * any-llm 界面令牌与全局样式（单一皮肤）。
  *
- * 蜂窝纹理是一枚 24.25×42 的六边形描边 SVG 平铺（点顶六边形、错行半格），
- * stroke 取各机体的 tint 色、透明度压到肉眼刚好可辨，只做质感不抢内容。
+ * 设计语言（中性克制）：中性灰阶承担界面，彩色只出现在强调色 / 语义色 / 图表三处；
+ * 层级靠 1px 描边与表面明度差，阴影只留给浮层；所有主题共用同一套派生公式，只换
+ * 基础色——主题注册表见 src/utils/themes.ts，themes.test.ts 把关 CSS 与注册表同步。
+ *
+ * 变量分三层：
+ *   1. 尺度（字号 / 间距 / 圆角 / 控件高度 / 动效）——与主题无关；
+ *   2. 派生层次（--accent-soft / --ring 等）——由基础色按公式算出，主题块里不写；
+ *   3. 基础色（表面 / 描边 / 文字 / 强调 / 语义 / 图表）——每个主题块整块覆盖。
+ */
+
+:root {
+  --font: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+    'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Courier New', monospace;
+
+  /* 间距：4 的倍数 */
+  --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s8: 32px;
+  /* 圆角 */
+  --r-sm: 6px; --r-md: 8px; --r-lg: 10px; --r-xl: 14px;
+  /* 字号 */
+  --t-xs: 11px; --t-sm: 12px; --t-base: 13px; --t-md: 14px; --t-lg: 16px;
+  --t-xl: 20px; --t-2xl: 24px;
+  /* 控件高度 */
+  --h-sm: 28px; --h-md: 32px; --h-lg: 36px;
+
+  --dur: 120ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* 派生层次：所有主题只换基础色，这套公式不动 */
+  --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+  --accent-border: color-mix(in srgb, var(--accent) 42%, transparent);
+  --ok-soft: color-mix(in srgb, var(--ok) 14%, transparent);
+  --warn-soft: color-mix(in srgb, var(--warn) 14%, transparent);
+  --err-soft: color-mix(in srgb, var(--err) 14%, transparent);
+  --info-soft: color-mix(in srgb, var(--info) 14%, transparent);
+  --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent);
+  --selection: color-mix(in srgb, var(--accent) 28%, transparent);
+}
+
+/* 深色（默认）：未执行 JS 时也是它 */
+:root,
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #0a0a0c;
+  --bg-elevated: #101013;
+  --bg-subtle: #17171b;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 255, 255, 0.14);
+  --text-1: #ededf0;
+  --text-2: #a8a8b3;
+  --text-3: #86868f;
+  --text-4: #565661;
+  --accent: #6a8dff;
+  --accent-hover: #7f9dff;
+  --accent-fg: #ffffff;
+  --accent-text: #9db2ff;
+  --brand-2: #22d3ee;
+  --ok: #3ecf8e;
+  --warn: #f5b544;
+  --err: #f0616d;
+  --info: #58a6ff;
+  --chart-1: #6a8dff; --chart-2: #3ecf8e; --chart-3: #f5b544; --chart-4: #f0616d;
+  --chart-5: #a78bfa; --chart-6: #58a6ff; --chart-7: #f472b6; --chart-8: #8b8b96;
+  --shadow-pop: 0 24px 48px rgba(0, 0, 0, 0.55);
+}
+
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #f7f7f8;
+  --bg-elevated: #ffffff;
+  --bg-subtle: #f0f0f2;
+  --border: rgba(0, 0, 0, 0.08);
+  --border-strong: rgba(0, 0, 0, 0.14);
+  --text-1: #18181b;
+  --text-2: #4a4a52;
+  --text-3: #6b6b75;
+  --text-4: #a1a1aa;
+  --accent: #3d6fe6;
+  --accent-hover: #3462d0;
+  --accent-fg: #ffffff;
+  --accent-text: #2f5fd0;
+  --brand-2: #0ea5c4;
+  --ok: #17936b;
+  --warn: #b7791f;
+  --err: #d64550;
+  --info: #2f6fde;
+  --chart-1: #3d6fe6; --chart-2: #17936b; --chart-3: #c98a1c; --chart-4: #d64550;
+  --chart-5: #7c5cf0; --chart-6: #2f8fd8; --chart-7: #d6508f; --chart-8: #8b8b96;
+  --shadow-pop: 0 24px 48px rgba(15, 15, 20, 0.16);
+}
+
+/*
+ * 机体主题：与默认深色同一套中性结构，只把表面与文字向机体色偏一点。
+ * 装饰件（蜂窝纹理 / 扫描线 / 警示条纹 / 光晕）已全部去掉——新语言里彩色只做强调。
  */
 :root[data-theme='eva-01'] {
-  --brand: #9b6dff;
+  color-scheme: dark;
+  --bg: #0a0910;
+  --bg-elevated: #110f19;
+  --bg-subtle: #181624;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(190, 175, 255, 0.16);
+  --text-1: #eeecf6;
+  --text-2: #aaa5c0;
+  --text-3: #87819e;
+  --text-4: #58546b;
+  --accent: #9b6dff;
+  --accent-hover: #ac84ff;
+  --accent-fg: #ffffff;
+  --accent-text: #b99cff;
   --brand-2: #a3e635;
-  --brand-hover: #b58cff;
-  --grad: linear-gradient(135deg, #9b6dff 0%, #a3e635 100%);
-  --bg-glow-1: rgba(155, 109, 255, 0.18);
-  --bg-glow-2: rgba(163, 230, 53, 0.08);
-  --selection: rgba(155, 109, 255, 0.35);
-  --brand-border: rgba(155, 109, 255, 0.4);
-
-  /* 表面：紫黑机体色 */
-  --bg: #080413;
-  --surface: #130c26;
-  --surface-2: #181031;
-  --border: rgba(167, 139, 250, 0.18);
-  --border-soft: rgba(167, 139, 250, 0.1);
-  --tip-bg: rgba(14, 9, 27, 0.94);
-  --login-card-bg: rgba(19, 12, 38, 0.72);
-  --login-card-border: rgba(167, 139, 250, 0.22);
-  --overlay-1: rgba(167, 139, 250, 0.1);
-  --overlay-2: rgba(167, 139, 250, 0.12);
-  /* 文字染机体紫，代码块沉进紫黑 */
-  --text: #f2eeff;
-  --text-2: #d6cdf0;
-  --text-3: #a396cc;
-  --text-4: #8a7ab8;
-  --code-bg: rgba(6, 3, 14, 0.55);
-  /* 阴影与滚动条换紫黑基调 */
-  --shadow: 0 10px 30px rgba(3, 1, 12, 0.5);
-  --shadow-lg: 0 24px 64px rgba(3, 1, 12, 0.65);
-  --shadow-hover: 0 8px 24px rgba(3, 1, 12, 0.55);
-  --scrollbar-thumb: rgba(167, 139, 250, 0.3);
-  --scrollbar-thumb-hover: rgba(167, 139, 250, 0.5);
-  /* NERV 蜂窝：body 背景纹理（蜂窝 + 扫描线）与登录页网格 */
-  --bg-pattern:
-    url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='24.25'%20height='42'%3E%3Cg%20fill='none'%20stroke='%23a78bfa'%20stroke-opacity='.07'%3E%3Cpath%20d='M12.125,7L24.25,14L24.25,28L12.125,35L0,28L0,14Z'/%3E%3Cpath%20d='M12.125,0L12.125,7M12.125,35L12.125,42'/%3E%3C/g%3E%3C/svg%3E"),
-    repeating-linear-gradient(0deg, rgba(167, 139, 250, 0.025) 0 1px, transparent 1px 4px);
-  --grid-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='24.25'%20height='42'%3E%3Cg%20fill='none'%20stroke='%23a78bfa'%20stroke-opacity='.09'%3E%3Cpath%20d='M12.125,7L24.25,14L24.25,28L12.125,35L0,28L0,14Z'/%3E%3Cpath%20d='M12.125,0L12.125,7M12.125,35L12.125,42'/%3E%3C/g%3E%3C/svg%3E");
-  --grid-size: auto;
+  --ok: #84cc16;
+  --warn: #f5b544;
+  --err: #f0616d;
+  --info: #8b7cf8;
+  --chart-1: #9b6dff; --chart-2: #a3e635; --chart-3: #f5b544; --chart-4: #f0616d;
+  --chart-5: #6ee7b7; --chart-6: #58a6ff; --chart-7: #f472b6; --chart-8: #8b8b96;
+  --shadow-pop: 0 24px 48px rgba(4, 2, 12, 0.6);
 }
 
 :root[data-theme='eva-02'] {
-  --brand: #ef4444;
+  color-scheme: dark;
+  --bg: #0e0a0b;
+  --bg-elevated: #161012;
+  --bg-subtle: #1e1618;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(255, 190, 180, 0.16);
+  --text-1: #f4ecea;
+  --text-2: #c0aaa6;
+  --text-3: #967e79;
+  --text-4: #63514e;
+  --accent: #ef4444;
+  --accent-hover: #f25c5c;
+  --accent-fg: #ffffff;
+  --accent-text: #f98080;
   --brand-2: #fb923c;
-  --brand-hover: #f87171;
-  --grad: linear-gradient(135deg, #ef4444 0%, #fb923c 100%);
-  --bg-glow-1: rgba(239, 68, 68, 0.16);
-  --bg-glow-2: rgba(251, 146, 60, 0.09);
-  --selection: rgba(239, 68, 68, 0.32);
-  --brand-border: rgba(239, 68, 68, 0.4);
-
-  /* 表面：暗红机体色 */
-  --bg: #100407;
-  --surface: #1e0b0f;
-  --surface-2: #250d13;
-  --border: rgba(248, 113, 113, 0.18);
-  --border-soft: rgba(248, 113, 113, 0.1);
-  --tip-bg: rgba(24, 9, 12, 0.94);
-  --login-card-bg: rgba(30, 11, 15, 0.72);
-  --login-card-border: rgba(248, 113, 113, 0.22);
-  --overlay-1: rgba(248, 113, 113, 0.1);
-  --overlay-2: rgba(248, 113, 113, 0.12);
-  /* 文字染暖红，代码块沉进暗红 */
-  --text: #fdf1ed;
-  --text-2: #ead6d0;
-  --text-3: #c29a94;
-  --text-4: #a47d76;
-  --code-bg: rgba(10, 3, 5, 0.55);
-  /* 阴影与滚动条换暗红基调 */
-  --shadow: 0 10px 30px rgba(8, 1, 3, 0.5);
-  --shadow-lg: 0 24px 64px rgba(8, 1, 3, 0.65);
-  --shadow-hover: 0 8px 24px rgba(8, 1, 3, 0.55);
-  --scrollbar-thumb: rgba(248, 113, 113, 0.3);
-  --scrollbar-thumb-hover: rgba(248, 113, 113, 0.5);
-  /* NERV 蜂窝：body 背景纹理（蜂窝 + 扫描线）与登录页网格 */
-  --bg-pattern:
-    url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='24.25'%20height='42'%3E%3Cg%20fill='none'%20stroke='%23f87171'%20stroke-opacity='.06'%3E%3Cpath%20d='M12.125,7L24.25,14L24.25,28L12.125,35L0,28L0,14Z'/%3E%3Cpath%20d='M12.125,0L12.125,7M12.125,35L12.125,42'/%3E%3C/g%3E%3C/svg%3E"),
-    repeating-linear-gradient(0deg, rgba(248, 113, 113, 0.025) 0 1px, transparent 1px 4px);
-  --grid-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='24.25'%20height='42'%3E%3Cg%20fill='none'%20stroke='%23f87171'%20stroke-opacity='.09'%3E%3Cpath%20d='M12.125,7L24.25,14L24.25,28L12.125,35L0,28L0,14Z'/%3E%3Cpath%20d='M12.125,0L12.125,7M12.125,35L12.125,42'/%3E%3C/g%3E%3C/svg%3E");
-  --grid-size: auto;
+  --ok: #3ecf8e;
+  --warn: #fb923c;
+  --err: #ec4899;
+  --info: #58a6ff;
+  --chart-1: #ef4444; --chart-2: #fb923c; --chart-3: #f5b544; --chart-4: #ec4899;
+  --chart-5: #a78bfa; --chart-6: #58a6ff; --chart-7: #3ecf8e; --chart-8: #8b8b96;
+  --shadow-pop: 0 24px 48px rgba(10, 2, 4, 0.6);
 }
 
 :root[data-theme='eva-00'] {
-  --brand: #2f9bdc;
+  color-scheme: dark;
+  --bg: #080b0f;
+  --bg-elevated: #0e141a;
+  --bg-subtle: #151d25;
+  --border: rgba(255, 255, 255, 0.08);
+  --border-strong: rgba(170, 215, 245, 0.16);
+  --text-1: #eaf1f7;
+  --text-2: #a5b7c5;
+  --text-3: #7a8f9e;
+  --text-4: #4f6270;
+  --accent: #2f9bdc;
+  --accent-hover: #47a9e4;
+  --accent-fg: #ffffff;
+  --accent-text: #6cc0ee;
   --brand-2: #fcd34d;
-  --brand-hover: #55b5ea;
-  --grad: linear-gradient(135deg, #2f9bdc 0%, #fcd34d 100%);
-  --bg-glow-1: rgba(56, 168, 232, 0.17);
-  --bg-glow-2: rgba(252, 211, 77, 0.07);
-  --selection: rgba(56, 168, 232, 0.3);
-  --brand-border: rgba(56, 168, 232, 0.45);
-
-  /* 表面：深蓝机体色 */
-  --bg: #030d15;
-  --surface: #081825;
-  --surface-2: #0b1f2f;
-  --border: rgba(125, 211, 252, 0.18);
-  --border-soft: rgba(125, 211, 252, 0.1);
-  --tip-bg: rgba(7, 18, 28, 0.94);
-  --login-card-bg: rgba(8, 24, 37, 0.72);
-  --login-card-border: rgba(125, 211, 252, 0.22);
-  --overlay-1: rgba(125, 211, 252, 0.1);
-  --overlay-2: rgba(125, 211, 252, 0.12);
-  /* 文字染冷蓝，代码块沉进深蓝 */
-  --text: #eef8ff;
-  --text-2: #cfdfec;
-  --text-3: #97b3c9;
-  --text-4: #7894ac;
-  --code-bg: rgba(2, 8, 13, 0.55);
-  /* 阴影与滚动条换深蓝基调 */
-  --shadow: 0 10px 30px rgba(1, 4, 8, 0.5);
-  --shadow-lg: 0 24px 64px rgba(1, 4, 8, 0.65);
-  --shadow-hover: 0 8px 24px rgba(1, 4, 8, 0.55);
-  --scrollbar-thumb: rgba(125, 211, 252, 0.3);
-  --scrollbar-thumb-hover: rgba(125, 211, 252, 0.5);
-  /* NERV 蜂窝：body 背景纹理（蜂窝 + 扫描线）与登录页网格 */
-  --bg-pattern:
-    url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='24.25'%20height='42'%3E%3Cg%20fill='none'%20stroke='%237dd3fc'%20stroke-opacity='.07'%3E%3Cpath%20d='M12.125,7L24.25,14L24.25,28L12.125,35L0,28L0,14Z'/%3E%3Cpath%20d='M12.125,0L12.125,7M12.125,35L12.125,42'/%3E%3C/g%3E%3C/svg%3E"),
-    repeating-linear-gradient(0deg, rgba(125, 211, 252, 0.025) 0 1px, transparent 1px 4px);
-  --grid-image: url("data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20width='24.25'%20height='42'%3E%3Cg%20fill='none'%20stroke='%237dd3fc'%20stroke-opacity='.09'%3E%3Cpath%20d='M12.125,7L24.25,14L24.25,28L12.125,35L0,28L0,14Z'/%3E%3Cpath%20d='M12.125,0L12.125,7M12.125,35L12.125,42'/%3E%3C/g%3E%3C/svg%3E");
-  --grid-size: auto;
+  --ok: #3ecf8e;
+  --warn: #fcd34d;
+  --err: #f0616d;
+  --info: #2f9bdc;
+  --chart-1: #2f9bdc; --chart-2: #fcd34d; --chart-3: #3ecf8e; --chart-4: #f0616d;
+  --chart-5: #a78bfa; --chart-6: #58a6ff; --chart-7: #f472b6; --chart-8: #8b8b96;
+  --shadow-pop: 0 24px 48px rgba(2, 6, 10, 0.6);
 }
 
+/* =====================================================================
+   基础
+   ===================================================================== */
 * {
   box-sizing: border-box;
 }
@@ -263,120 +187,22 @@ body,
 body {
   margin: 0;
   color: var(--text-2);
-  font:
-    14px/1.6 -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
-    'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+  font: var(--t-base) / 1.55 var(--font);
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  /* 品牌光晕与纹理都用变量：暗/浅与不同机体主题的差异都在 --bg-glow-* /
-     --bg-pattern 里（机体主题的第三层是 NERV 蜂窝 + 扫描线，默认无） */
-  background:
-    radial-gradient(1100px 520px at 85% -10%, var(--bg-glow-1), transparent 60%),
-    radial-gradient(900px 480px at -10% 110%, var(--bg-glow-2), transparent 60%),
-    var(--bg-pattern),
-    var(--bg);
-  background-attachment: fixed;
+  background: var(--bg);
 }
 
-/* 渐变文字 */
-.text-grad {
-  background: var(--grad);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-  color: transparent;
-}
-
-/* 等宽数字 */
-.mono {
-  font-family: ui-monospace, 'SF Mono', Consolas, 'Courier New', monospace;
-  font-variant-numeric: tabular-nums;
-}
-
-/* 页头 */
-.page-header {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 22px;
-}
-.page-header h1 {
-  margin: 0;
-  font-size: 22px;
-  font-weight: 700;
-  color: var(--text);
-  letter-spacing: -0.01em;
-}
-.page-header p {
-  margin: 4px 0 0;
-  font-size: 13px;
-  color: var(--text-3);
-}
-.page-header-side {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex: none;
-}
-
-/*
- * EVA 机体主题专属装饰：页头标题下的机体温双色警示条纹（NERV 风格斜纹条），
- * 颜色走 --brand / --brand-2，只在三个机体主题块启用，默认深/浅主题不出现。
- */
-:root[data-theme='eva-01'] .page-header h1::after,
-:root[data-theme='eva-02'] .page-header h1::after,
-:root[data-theme='eva-00'] .page-header h1::after {
-  content: '';
-  display: block;
-  width: 76px;
-  height: 4px;
-  margin-top: 8px;
-  border-radius: 2px;
-  background: repeating-linear-gradient(-45deg, var(--brand) 0 7px, var(--brand-2) 7px 14px);
-  box-shadow: 0 0 14px color-mix(in srgb, var(--brand) 40%, transparent);
-}
-
-/* 表格上方工具行 */
-.toolbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  margin-bottom: 16px;
-}
-.toolbar-label {
-  font-size: 13px;
-  color: var(--text-3);
-}
-
-/* 面板卡片间距 */
-.panel + .panel {
-  margin-top: 20px;
-}
-
-/* 卡片统一微光 */
-.panel {
-  box-shadow: var(--shadow);
-}
-
-/* 统计卡片栅格 */
-.stat-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 14px;
-}
-
-/* 细滚动条（颜色走变量，EVA 机体主题染机体温） */
 ::-webkit-scrollbar {
   width: 8px;
   height: 8px;
 }
 ::-webkit-scrollbar-thumb {
-  background: var(--scrollbar-thumb);
+  background: var(--border-strong);
   border-radius: 4px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: var(--scrollbar-thumb-hover);
+  background: var(--text-4);
 }
 ::-webkit-scrollbar-track {
   background: transparent;
@@ -384,4 +210,268 @@ body {
 
 ::selection {
   background: var(--selection);
+}
+
+.mono {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.num {
+  font-variant-numeric: tabular-nums;
+}
+.muted {
+  font-size: var(--t-sm);
+  color: var(--text-4);
+}
+
+/* =====================================================================
+   页头 / 工具条 / 面板
+   ===================================================================== */
+.page-header {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--s4);
+  margin-bottom: var(--s5);
+}
+.page-header h1 {
+  margin: 0;
+  font-size: var(--t-xl);
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--text-1);
+  letter-spacing: -0.02em;
+}
+.page-header p {
+  margin: 4px 0 0;
+  font-size: var(--t-base);
+  color: var(--text-3);
+}
+.page-header-side {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex: none;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s3);
+  margin-bottom: var(--s4);
+}
+.toolbar-label {
+  font-size: var(--t-sm);
+  color: var(--text-3);
+}
+
+/* 卡片：1px 描边 + 表面明度差，没有阴影 */
+.panel {
+  box-shadow: none;
+}
+.panel + .panel {
+  margin-top: var(--s5);
+}
+
+.stat-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: var(--s3);
+}
+
+/* =====================================================================
+   共享小件：空态 / chip / 状态 / 额度条 / 分段 / 图表提示框
+   ===================================================================== */
+.empty-hint {
+  padding: 40px 16px;
+  text-align: center;
+  font-size: var(--t-sm);
+  color: var(--text-4);
+}
+.empty-hint .empty-title {
+  font-size: var(--t-base);
+  color: var(--text-2);
+}
+.empty-hint .empty-sub {
+  margin-top: 4px;
+  font-size: var(--t-sm);
+  color: var(--text-4);
+}
+
+.chip {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+  height: 20px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  background: var(--bg-subtle);
+  font-family: var(--mono);
+  font-size: var(--t-xs);
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.status {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--t-sm);
+  color: var(--text-2);
+  white-space: nowrap;
+}
+.status-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--text-4);
+}
+.status-dot.ok {
+  background: var(--ok);
+}
+.status-dot.warn {
+  background: var(--warn);
+}
+.status-dot.err {
+  background: var(--err);
+}
+
+.quota {
+  font-size: var(--t-sm);
+  color: var(--text-2);
+}
+.quota .quota-limit {
+  color: var(--text-4);
+}
+.quota-bar {
+  margin-top: 5px;
+  width: 120px;
+  max-width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+.quota-bar > i {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+}
+.quota-bar.warn > i {
+  background: var(--warn);
+}
+.quota-bar.err > i {
+  background: var(--err);
+}
+
+.seg {
+  display: inline-flex;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-subtle);
+}
+.seg > button {
+  height: 26px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: transparent;
+  color: var(--text-3);
+  font-size: var(--t-sm);
+  cursor: pointer;
+  transition:
+    background var(--dur) var(--ease),
+    color var(--dur) var(--ease);
+}
+.seg > button:hover {
+  color: var(--text-1);
+}
+.seg > button.on {
+  background: var(--bg-elevated);
+  color: var(--text-1);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+.seg > button:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
+}
+
+/* 图表提示框：BarChart / DonutChart / UsageCalendar 共用 */
+.chart-tip {
+  position: absolute;
+  z-index: 5;
+  min-width: 136px;
+  padding: 8px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: var(--r-md);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-pop);
+  pointer-events: none;
+  font-size: var(--t-sm);
+}
+.chart-tip .tip-title {
+  margin-bottom: 4px;
+  font-size: var(--t-xs);
+  color: var(--text-3);
+}
+.chart-tip .tip-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  line-height: 1.8;
+}
+.chart-tip .tip-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-3);
+}
+.chart-tip .tip-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: 2px;
+}
+.chart-tip .tip-val {
+  color: var(--text-1);
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.chart-tip .tip-total {
+  margin-top: 3px;
+  padding-top: 3px;
+  border-top: 1px solid var(--border);
+}
+
+/* =====================================================================
+   naive-ui 全局微调：只做密度与分隔线，颜色一律走主题覆盖（src/themes/theme.ts）
+   ===================================================================== */
+.n-card > .n-card-header {
+  border-bottom: 1px solid var(--border);
+}
+.n-card > .n-card-header .n-card-header__main {
+  font-size: var(--t-base);
+  font-weight: 600;
+  color: var(--text-1);
+}
+
+/* 表格：细线分隔、无竖线、约 44px 行高（组件把内边距写在内联变量上，需 !important） */
+.n-data-table {
+  --n-th-padding: 9px 16px !important;
+  --n-td-padding: 11px 16px !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+  }
 }

@@ -10,7 +10,9 @@ import { listUpstreams, type Upstream } from '@/api/upstreams'
 import { formatInt } from '@/utils/format'
 import { formatBillMoney, formatBillPercent, microsToAmount, bucketLabel, dateParam, amountInputError, billDetailText, perCurrencyLabel } from '@/utils/bill'
 import { currentMonthRange, lastNDays, currentYear } from '@/utils/range'
+import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
+import EmptyState from '@/components/EmptyState.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import BarChart from '@/components/BarChart.vue'
 import { errText } from '@/utils/errText'
@@ -47,6 +49,7 @@ function filterParams() {
 
 /* ---- 汇总（趋势桶 + 按上游 + 按来源，后端保证同一窗口） ---- */
 const summary = ref<BillSummary>({ buckets: [], upstreams: [], kinds: [] })
+const summaryLoading = ref(false)
 const trendCurrencies = computed(() => [...new Set(summary.value.upstreams.map((u) => u.currency))].sort())
 const trendCurrencyOptions = computed<SelectOption[]>(() => trendCurrencies.value.map((currency) => ({ label: currency, value: currency })))
 
@@ -54,6 +57,7 @@ const trendCurrencyOptions = computed<SelectOption[]>(() => trendCurrencies.valu
 let summarySeq = 0
 async function loadSummary() {
   const seq = ++summarySeq
+  summaryLoading.value = true
   try {
     const s = await fetchBillSummary({ bucket: bucket.value, ...filterParams() })
     if (seq === summarySeq) {
@@ -67,6 +71,8 @@ async function loadSummary() {
       summary.value = { buckets: [], upstreams: [], kinds: [] }
       message.error('加载账单汇总失败：' + errText(e))
     }
+  } finally {
+    if (seq === summarySeq) summaryLoading.value = false
   }
 }
 
@@ -94,7 +100,7 @@ const trendAmountMicros = computed(() => summary.value.buckets.map((b) =>
 const trendSeries = computed(() => [
   {
     name: `消费金额（${trendCurrency.value}）`,
-    color: 'var(--brand)',
+    color: 'var(--chart-1)',
     // 只有绘图坐标可以转成 number；卡片、表格、占比和编辑始终走 BigInt。
     values: trendAmountMicros.value.map((micros) => Number(micros) / 1_000_000),
   },
@@ -115,10 +121,14 @@ const bills = ref<Bill[]>([])
 const total = ref(0)
 const page = ref(1)
 const pageSize = 20
+const billsLoading = ref(false)
+// 页头刷新按钮的忙碌态：任一数据块还在拉取就算忙
+const loading = computed(() => summaryLoading.value || billsLoading.value)
 
 let billsSeq = 0
 async function loadBills() {
   const seq = ++billsSeq
+  billsLoading.value = true
   try {
     const r = await fetchBills({ bucket: bucket.value, page: page.value, size: pageSize, ...filterParams() })
     if (seq !== billsSeq) return
@@ -126,6 +136,8 @@ async function loadBills() {
     total.value = r.total
   } catch (e) {
     if (seq === billsSeq) message.error('加载账单明细失败：' + errText(e))
+  } finally {
+    if (seq === billsSeq) billsLoading.value = false
   }
 }
 
@@ -158,7 +170,7 @@ function billDateLabel(b: Bill): string {
 }
 
 const billColumns: DataTableColumns<Bill> = [
-  { title: '账单日期', key: 'billed_at', width: 150, render: (row) => h('span', { class: 'mono', style: 'font-size: 12.5px' }, billDateLabel(row)) },
+  { title: '账单日期', key: 'billed_at', width: 150, render: (row) => h('span', { class: 'mono', style: 'font-size: var(--t-sm)' }, billDateLabel(row)) },
   { title: '上游', key: 'upstream_name', width: 150, ellipsis: { tooltip: true } },
   {
     title: '类型',
@@ -176,7 +188,7 @@ const billColumns: DataTableColumns<Bill> = [
     title: '金额',
     key: 'amount_micros',
     width: 130,
-    render: (row) => h('span', { class: 'mono', style: 'font-weight: 600; color: var(--brand-hover)' }, formatBillMoney(row.amount_micros, row.currency)),
+    render: (row) => h('span', { class: 'mono', style: 'font-weight: 600; color: var(--accent-text)' }, formatBillMoney(row.amount_micros, row.currency)),
   },
   {
     title: '备注',
@@ -192,10 +204,10 @@ const billColumns: DataTableColumns<Bill> = [
     render: (row) =>
       h('div', { style: 'display: flex; gap: 4px' }, [
         row.kind === 'manual'
-          ? h(NButton, { size: 'tiny', quaternary: true, type: 'primary', onClick: () => openEdit(row) }, { default: () => '编辑' })
+          ? h(NButton, { size: 'small', quaternary: true, type: 'primary', onClick: () => openEdit(row) }, { default: () => '编辑' })
           : null,
         h(NPopconfirm, { onPositiveClick: () => removeBill(row) }, {
-          trigger: () => h(NButton, { size: 'tiny', quaternary: true, type: 'error' }, { default: () => '删除' }),
+          trigger: () => h(NButton, { size: 'small', quaternary: true, type: 'error' }, { default: () => '删除' }),
           default: () => '删除这条账单？',
         }),
       ]),
@@ -205,7 +217,7 @@ const billColumns: DataTableColumns<Bill> = [
 const upstreamColumns: DataTableColumns<BillUpstreamTotal> = [
   { title: '上游', key: 'upstream_name', minWidth: 160, ellipsis: { tooltip: true } },
   { title: '币种', key: 'currency', width: 80, render: (row) => h('span', { class: 'mono' }, row.currency) },
-  { title: '消费金额', key: 'amount_micros', width: 140, render: (row) => h('span', { class: 'mono', style: 'font-weight: 600; color: var(--brand-hover)' }, formatBillMoney(row.amount_micros, row.currency)) },
+  { title: '消费金额', key: 'amount_micros', width: 140, render: (row) => h('span', { class: 'mono', style: 'font-weight: 600; color: var(--accent-text)' }, formatBillMoney(row.amount_micros, row.currency)) },
   { title: '笔数', key: 'count', width: 80, render: (row) => h('span', { class: 'mono' }, formatInt(row.count)) },
   // 占比在该行币种内部计算：跨币种的分母没有意义
   { title: '占比', key: 'share', width: 90, render: (row) => h('span', { class: 'mono' }, formatBillPercent(row.amount_micros, (totalsByCurrency.value.get(row.currency) ?? 0n).toString())) },
@@ -317,41 +329,65 @@ onMounted(() => {
 
 <template>
   <div>
-    <header class="page-header">
-      <div>
-        <h1>账单</h1>
-        <p>上游消费流水：余额类上游按余额变动自动记账，其余手动记一笔</p>
-      </div>
-      <div class="page-header-side">
-        <n-button quaternary circle @click="loadAll">
-          <template #icon><AppIcon name="refresh" :size="16" /></template>
-        </n-button>
-      </div>
-    </header>
-
-    <div class="stat-grid">
-      <StatCard label="支出合计" :value="grandTotalLabel || '—'" :sub="`共 ${formatInt(totalCount)} 笔 · 按当前范围统计`" icon="wallet" accent="blue" />
-      <StatCard label="自动记账" :value="formatInt(kindLabel('auto').count)" :sub="kindLabel('auto').label || '来自余额快照联动'" icon="pulse" accent="cyan" />
-      <StatCard label="手动记账" :value="formatInt(kindLabel('manual').count)" :sub="kindLabel('manual').label || '手动记一笔的账单'" icon="doc" accent="violet" />
-      <StatCard label="涉及上游" :value="formatInt(upstreamCount)" sub="按当前范围与过滤条件" icon="layers" accent="green" />
-    </div>
-
-    <n-card class="panel">
-      <template #header>
-        <div class="chart-head">
-          <span>消费趋势</span>
-          <div class="trend-total mono">{{ grandTotalLabel }}</div>
+    <PageHeader title="账单" description="上游消费流水：余额类上游按余额变动自动记账，其余手动记一笔">
+      <template #actions>
+        <div class="header-actions">
+          <n-button quaternary circle :loading="loading" aria-label="刷新" title="刷新" @click="loadAll">
+            <template #icon><AppIcon name="refresh" :size="16" /></template>
+          </n-button>
         </div>
       </template>
+    </PageHeader>
+
+    <!-- 筛选条：时间范围与上游过滤同时作用于趋势图、按上游汇总与账单明细 -->
+    <div class="toolbar">
+      <span class="toolbar-label">筛选</span>
+      <n-date-picker
+        v-model:value="range"
+        type="daterange"
+        size="small"
+        clearable
+        :is-date-disabled="(ts: number) => ts > Date.now()"
+        :shortcuts="rangeShortcuts"
+        class="filter-range"
+        @update:value="onFilterChange"
+      />
+      <n-select
+        :value="upstreamFilter"
+        size="small"
+        clearable
+        filterable
+        placeholder="全部上游"
+        :options="upstreamOptions"
+        :consistent-menu-width="false"
+        class="filter-upstream"
+        @update:value="(v: number | null) => { upstreamFilter = v; onFilterChange() }"
+      />
+      <span class="muted">作用于下方全部图表与表格</span>
+      <n-button class="toolbar-primary" size="small" type="primary" @click="openCreate">
+        <template #icon><AppIcon name="plus" :size="14" /></template>
+        记一笔
+      </n-button>
+    </div>
+
+    <div class="stat-grid">
+      <StatCard label="支出合计" :value="grandTotalLabel || '—'" :sub="`共 ${formatInt(totalCount)} 笔 · 按当前范围统计`" icon="wallet" />
+      <StatCard label="自动记账" :value="formatInt(kindLabel('auto').count)" :sub="kindLabel('auto').label || '来自余额快照联动'" icon="pulse" />
+      <StatCard label="手动记账" :value="formatInt(kindLabel('manual').count)" :sub="kindLabel('manual').label || '手动记一笔的账单'" icon="doc" />
+      <StatCard label="涉及上游" :value="formatInt(upstreamCount)" sub="按当前范围与过滤条件" icon="layers" />
+    </div>
+
+    <n-card title="消费趋势" class="panel">
       <template #header-extra>
-        <div class="trend-controls">
+        <div class="toolbar toolbar-tight">
+          <span class="trend-total mono">{{ grandTotalLabel }}</span>
           <n-select
             v-if="trendCurrencies.length"
             v-model:value="trendCurrency"
             size="small"
             aria-label="趋势币种"
             :options="trendCurrencyOptions"
-            style="width: 96px"
+            class="currency-select"
           />
           <n-radio-group v-model:value="bucket" size="small" @update:value="onBucketChange">
             <n-radio-button value="day">按日</n-radio-button>
@@ -361,56 +397,47 @@ onMounted(() => {
         </div>
       </template>
       <BarChart v-if="trendLabels.length" :labels="trendLabels" :series="trendSeries" mode="stacked" :format-value="chartMoney" />
-      <div v-else class="empty-hint">当前范围暂无账单</div>
+      <EmptyState v-else title="当前范围暂无账单" hint="换个时间范围或清空筛选试试" />
     </n-card>
 
     <n-card title="按上游汇总" class="panel">
-      <n-data-table v-if="upstreamTotals.length" :bordered="false" :columns="upstreamColumns" :data="upstreamTotals" />
-      <div v-else class="empty-hint">当前范围暂无账单</div>
+      <n-data-table
+        :bordered="false"
+        :columns="upstreamColumns"
+        :data="upstreamTotals"
+        :loading="summaryLoading"
+        :scroll-x="560"
+      >
+        <template #empty>
+          <EmptyState title="当前范围暂无账单" hint="换个时间范围或清空筛选试试" />
+        </template>
+      </n-data-table>
     </n-card>
 
     <n-card title="账单明细" class="panel">
-      <template #header-extra>
-        <div class="records-toolbar">
-          <n-date-picker
-            v-model:value="range"
-            type="daterange"
-            size="small"
-            clearable
-            :is-date-disabled="(ts: number) => ts > Date.now()"
-            :shortcuts="rangeShortcuts"
-            style="width: 250px"
-            @update:value="onFilterChange"
-          />
-          <n-select
-            :value="upstreamFilter"
-            size="small"
-            clearable
-            filterable
-            placeholder="全部上游"
-            :options="upstreamOptions"
-            :consistent-menu-width="false"
-            style="width: 170px"
-            @update:value="(v: number | null) => { upstreamFilter = v; onFilterChange() }"
-          />
-          <n-button size="small" type="primary" @click="openCreate">
-            <template #icon><AppIcon name="plus" :size="14" /></template>
-            记一笔
-          </n-button>
-        </div>
-      </template>
       <n-data-table
         :bordered="false"
         :columns="billColumns"
         :data="bills"
+        :loading="billsLoading"
         :scroll-x="780"
         remote
         :pagination="{ page: page, pageSize, itemCount: total, onChange: (p: number) => { page = p; loadBills() } }"
-      />
+      >
+        <template #empty>
+          <EmptyState title="当前范围暂无账单" hint="换个时间范围或清空筛选试试" />
+        </template>
+      </n-data-table>
     </n-card>
 
     <n-modal :show="showForm" @update:show="(s: boolean) => { showForm = s }">
-      <n-card :title="editing ? '编辑账单' : '记一笔'" :bordered="false" style="width: 460px" role="dialog" aria-modal="true">
+      <n-card
+        :title="editing ? '编辑账单' : '记一笔'"
+        :bordered="false"
+        style="width: min(460px, calc(100vw - 32px))"
+        role="dialog"
+        aria-modal="true"
+      >
         <n-form label-placement="top">
           <n-form-item label="上游">
             <n-select v-model:value="form.upstream_id" :options="upstreamOptions" filterable placeholder="选择上游" />
@@ -449,30 +476,52 @@ onMounted(() => {
 </template>
 
 <style scoped>
-.chart-head {
+.header-actions {
   display: flex;
   align-items: center;
-  gap: 14px;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+/* 卡片标题栏里的控件行：复用共享 .toolbar，只需要去掉它自带的下外边距 */
+.toolbar-tight {
+  margin-bottom: 0;
+  justify-content: flex-end;
+}
+/* 主操作靠右，筛选控件靠左 */
+.toolbar-primary {
+  margin-left: auto;
+}
+/* 筛选控件：可伸缩 + 最小宽度，窄屏换行时不会被压扁 */
+.filter-range {
+  flex: 1 1 260px;
+  min-width: 220px;
+  max-width: 340px;
+}
+.filter-upstream {
+  flex: 0 1 180px;
+  min-width: 150px;
+}
+.currency-select {
+  width: 96px;
+  min-width: 88px;
 }
 .trend-total {
-  font-size: 13px;
   font-weight: 600;
-  color: var(--brand-hover);
+  color: var(--accent-text);
 }
-.trend-controls {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.records-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.empty-hint {
-  padding: 36px 0;
-  text-align: center;
-  color: var(--text-4);
-  font-size: 13px;
+
+/* 窄屏：筛选控件整行铺开，主操作不再靠右；stat-grid 本身是 auto-fit 栅格，
+   卡片会自动折行，这里只处理工具条与页头操作区。 */
+@media (max-width: 720px) {
+  .filter-range,
+  .filter-upstream {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+  .toolbar-primary {
+    margin-left: 0;
+  }
 }
 </style>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, h } from 'vue'
-import { useMessage, NTag, NButton } from 'naive-ui'
+import { ref, computed, onMounted, onUnmounted, h } from 'vue'
+import { useMessage, NButton } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
 import { fetchConversations, fetchConversation, type ConversationListItem, type ConversationDetail,
   fetchConvSessions, fetchConvSession, type ConvSessionListItem, type ConvSessionDetail } from '@/api/conversations'
@@ -9,16 +9,20 @@ import { parseIR, type IRContentBlock, type IRRequest, type IRResponse } from '@
 import { errText } from '@/utils/errText'
 import AppIcon from '@/components/AppIcon.vue'
 import IrContent from '@/components/IrContent.vue'
+import PageHeader from '@/components/PageHeader.vue'
+import EmptyState from '@/components/EmptyState.vue'
 
 const message = useMessage()
 const rows = ref<ConversationListItem[]>([])
 const total = ref(0)
 const page = ref(1)
 const pageSize = 20
+const loading = ref(false)
 // SQLite 下后端返回 disabled: true（对话归档仅 PostgreSQL / MySQL 记录）
 const disabled = ref(false)
 
 async function load() {
+  loading.value = true
   try {
     const r = await fetchConversations(page.value, pageSize)
     rows.value = r.data
@@ -26,36 +30,46 @@ async function load() {
     disabled.value = !!r.disabled
   } catch (e) {
     message.error('加载失败：' + errText(e))
+  } finally {
+    loading.value = false
   }
 }
 
+/* ---- 表格单元的统一排版（不混用多种标签规格） ---- */
+
+/** 等宽文本：模型名 / 标识 / 数字，统一 --t-sm 字号 */
+function monoCell(text: string) {
+  return h('span', { class: 'mono', style: 'font-size: var(--t-sm)' }, text)
+}
+
+/** 状态：.status + .status-dot（成功 / 失败） */
+function statusCell(ok: boolean) {
+  return h('span', { class: 'status' }, [
+    h('i', { class: ['status-dot', ok ? 'ok' : 'err'] }),
+    ok ? '成功' : '失败',
+  ])
+}
+
+/** Harness：小号 chip（等宽、1px 描边），无值时占位 */
+function harnessCell(name?: string) {
+  return name ? h('span', { class: 'chip' }, name) : h('span', { class: 'muted' }, '—')
+}
+
 const columns: DataTableColumns<ConversationListItem> = [
-  { title: '时间', key: 'created_at', width: 165, render: (row) => h('span', { class: 'mono', style: 'font-size: 12.5px' }, formatTime(row.created_at)) },
-  { title: '模型', key: 'model', render: (row) => h('span', { class: 'mono', style: 'font-size: 12.5px' }, row.model) },
-  { title: '上游', key: 'upstream_name' },
+  { title: '时间', key: 'created_at', width: 165, render: (row) => monoCell(formatTime(row.created_at)) },
+  // 模型列给最小宽度吸收剩余空间，长模型名用 ellipsis + tooltip 消化
+  { title: '模型', key: 'model', minWidth: 180, ellipsis: { tooltip: true }, render: (row) => monoCell(row.model) },
+  { title: '上游', key: 'upstream_name', width: 130, ellipsis: { tooltip: true } },
+  { title: 'Harness', key: 'harness', width: 110, render: (row) => harnessCell(row.harness) },
+  { title: '格式', key: 'format', width: 165, render: (row) => monoCell(`${row.in_format} → ${row.up_format}`) },
   {
-    title: 'Harness',
-    key: 'harness',
-    width: 110,
-    render: (row) =>
-      row.harness
-        ? h(NTag, { size: 'small', bordered: false, type: 'info' }, { default: () => row.harness })
-        : h('span', { style: 'color: var(--text-4)' }, '—'),
-  },
-  { title: '格式', key: 'format', width: 170, render: (row) => h('span', { class: 'mono', style: 'font-size: 12.5px' }, `${row.in_format} → ${row.up_format}`) },
-  { title: 'Tokens', key: 'total_tokens', width: 90, render: (row) => h('span', { class: 'mono', style: 'font-weight: 600' }, formatCompact(row.total_tokens)) },
-  {
-    title: '流式',
-    key: 'stream',
-    width: 80,
-    render: (row) => h(NTag, { size: 'tiny', bordered: false, quaternary: true, type: row.stream ? 'info' : 'default' }, { default: () => (row.stream ? '流式' : '非流式') }),
-  },
-  {
-    title: '状态',
-    key: 'status',
+    title: 'Tokens',
+    key: 'total_tokens',
     width: 90,
-    render: (row) => h(NTag, { size: 'small', bordered: false, type: row.status === 'ok' ? 'success' : 'error' }, { default: () => (row.status === 'ok' ? '成功' : '失败') }),
+    render: (row) => h('span', { class: 'mono', style: 'font-size: var(--t-sm); font-weight: 600' }, formatCompact(row.total_tokens)),
   },
+  { title: '流式', key: 'stream', width: 76, render: (row) => monoCell(row.stream ? '流式' : '非流式') },
+  { title: '状态', key: 'status', width: 90, render: (row) => statusCell(row.status === 'ok') },
   {
     title: '操作',
     key: 'actions',
@@ -67,6 +81,7 @@ const columns: DataTableColumns<ConversationListItem> = [
 /* ---- 详情抽屉 ---- */
 const showDrawer = ref(false)
 const detail = ref<ConversationDetail | null>(null)
+const detailError = ref('')
 const showRaw = ref(false)
 
 const reqIR = computed(() => (detail.value ? parseIR<IRRequest>(detail.value.request_ir) : null))
@@ -78,12 +93,14 @@ const replyBlocks = computed(() => respIR.value?.Content ?? [])
 async function openDetail(row: ConversationListItem) {
   showDrawer.value = true
   detail.value = null
+  detailError.value = ''
   showRaw.value = false
   try {
     detail.value = await fetchConversation(row.id)
   } catch (e) {
-    showDrawer.value = false
-    message.error('加载详情失败：' + errText(e))
+    // 抽屉里给一行内联错误（不直接关掉，用户还能看到是哪条记录出的问题）
+    detailError.value = '加载详情失败：' + errText(e)
+    message.error(detailError.value)
   }
 }
 
@@ -102,8 +119,10 @@ const sessRows = ref<ConvSessionListItem[]>([])
 const sessTotal = ref(0)
 const sessPage = ref(1)
 const sessLoaded = ref(false)
+const sessLoading = ref(false)
 
 async function loadSessions() {
+  sessLoading.value = true
   try {
     const r = await fetchConvSessions(sessPage.value, pageSize)
     sessRows.value = r.data
@@ -112,6 +131,8 @@ async function loadSessions() {
     sessLoaded.value = true
   } catch (e) {
     message.error('加载失败：' + errText(e))
+  } finally {
+    sessLoading.value = false
   }
 }
 
@@ -125,27 +146,19 @@ function refresh() {
 }
 
 const sessColumns: DataTableColumns<ConvSessionListItem> = [
-  { title: '会话 ID', key: 'session_id', render: (row) => h('span', { class: 'mono', style: 'font-size: 12.5px' }, row.session_id) },
+  { title: '会话 ID', key: 'session_id', minWidth: 180, ellipsis: { tooltip: true }, render: (row) => monoCell(row.session_id) },
+  { title: 'Harness', key: 'harness', width: 110, render: (row) => harnessCell(row.harness) },
+  { title: '模型', key: 'model', minWidth: 180, ellipsis: { tooltip: true }, render: (row) => monoCell(row.model) },
+  { title: '轮数', key: 'turn_count', width: 70, render: (row) => monoCell(String(row.turn_count)) },
   {
-    title: 'Harness',
-    key: 'harness',
-    width: 110,
-    render: (row) =>
-      row.harness
-        ? h(NTag, { size: 'small', bordered: false, type: 'info' }, { default: () => row.harness })
-        : h('span', { style: 'color: var(--text-4)' }, '—'),
-  },
-  { title: '模型', key: 'model', render: (row) => h('span', { class: 'mono', style: 'font-size: 12.5px' }, row.model) },
-  { title: '轮数', key: 'turn_count', width: 70, render: (row) => h('span', { class: 'mono' }, String(row.turn_count)) },
-  { title: 'Tokens', key: 'total_tokens', width: 90, render: (row) => h('span', { class: 'mono', style: 'font-weight: 600' }, formatCompact(row.total_tokens)) },
-  {
-    title: '状态',
-    key: 'status',
+    title: 'Tokens',
+    key: 'total_tokens',
     width: 90,
-    render: (row) => h(NTag, { size: 'small', bordered: false, type: row.status === 'ok' ? 'success' : 'error' }, { default: () => (row.status === 'ok' ? '成功' : '失败') }),
+    render: (row) => h('span', { class: 'mono', style: 'font-size: var(--t-sm); font-weight: 600' }, formatCompact(row.total_tokens)),
   },
-  { title: '首轮时间', key: 'created_at', width: 165, render: (row) => h('span', { class: 'mono', style: 'font-size: 12.5px' }, formatTime(row.created_at)) },
-  { title: '最后活跃', key: 'last_active_at', width: 165, render: (row) => h('span', { class: 'mono', style: 'font-size: 12.5px' }, formatTime(row.last_active_at)) },
+  { title: '状态', key: 'status', width: 90, render: (row) => statusCell(row.status === 'ok') },
+  { title: '首轮时间', key: 'created_at', width: 165, render: (row) => monoCell(formatTime(row.created_at)) },
+  { title: '最后活跃', key: 'last_active_at', width: 165, render: (row) => monoCell(formatTime(row.last_active_at)) },
   {
     title: '操作',
     key: 'actions',
@@ -157,6 +170,7 @@ const sessColumns: DataTableColumns<ConvSessionListItem> = [
 /* ---- 会话详情抽屉 ---- */
 const showSessDrawer = ref(false)
 const sessDetail = ref<ConvSessionDetail | null>(null)
+const sessDetailError = ref('')
 
 interface SessionMessage { Role: string; Content?: IRContentBlock[] }
 const sessMessages = computed<SessionMessage[]>(() => {
@@ -176,33 +190,42 @@ function markerText(m: SessionMessage): string {
 async function openSession(row: ConvSessionListItem) {
   showSessDrawer.value = true
   sessDetail.value = null
+  sessDetailError.value = ''
   try {
     sessDetail.value = await fetchConvSession(row.id)
   } catch (e) {
-    showSessDrawer.value = false
-    message.error('加载会话失败：' + errText(e))
+    sessDetailError.value = '加载会话失败：' + errText(e)
+    message.error(sessDetailError.value)
   }
 }
 
-onMounted(load)
+/* ---- 抽屉宽度：窄视口按视口钳制，不写死 720 ---- */
+const viewportWidth = ref(typeof window === 'undefined' ? 1280 : window.innerWidth)
+const drawerWidth = computed(() => Math.min(720, Math.max(320, viewportWidth.value - 32)))
+
+function onResize() {
+  viewportWidth.value = window.innerWidth
+}
+
+onMounted(() => {
+  window.addEventListener('resize', onResize)
+  load()
+})
+onUnmounted(() => window.removeEventListener('resize', onResize))
 </script>
 
 <template>
   <div>
-    <header class="page-header">
-      <div>
-        <h1>对话记录</h1>
-        <p>查看归档的完整请求与响应内容（仅 PostgreSQL / MySQL 记录）</p>
-      </div>
-      <div class="page-header-side">
-        <n-button quaternary circle @click="refresh">
+    <PageHeader title="对话记录" description="查看归档的完整请求与响应内容">
+      <template #actions>
+        <n-button quaternary circle :loading="loading" aria-label="刷新" title="刷新" @click="refresh">
           <template #icon><AppIcon name="refresh" :size="16" /></template>
         </n-button>
-      </div>
-    </header>
+      </template>
+    </PageHeader>
 
     <n-card v-if="disabled" class="panel">
-      <n-empty description="对话归档仅在使用 PostgreSQL 或 MySQL（DB_TYPE=postgres/mysql）时记录" />
+      <EmptyState title="对话归档未启用" hint="仅在使用 PostgreSQL 或 MySQL（DB_TYPE=postgres/mysql）时记录" />
     </n-card>
 
     <n-tabs v-else v-model:value="tab" type="line" animated @update:value="onTabChange">
@@ -215,9 +238,15 @@ onMounted(load)
             :bordered="false"
             :columns="columns"
             :data="rows"
+            :loading="loading"
+            :scroll-x="1076"
             remote
             :pagination="{ page: page, pageSize, itemCount: total, onChange: (p: number) => { page = p; load() } }"
-          />
+          >
+            <template #empty>
+              <EmptyState title="暂无对话记录" />
+            </template>
+          </n-data-table>
         </n-card>
       </n-tab-pane>
       <n-tab-pane name="sessions" tab="按会话">
@@ -229,18 +258,25 @@ onMounted(load)
             :bordered="false"
             :columns="sessColumns"
             :data="sessRows"
+            :loading="sessLoading"
+            :scroll-x="1120"
             remote
             :pagination="{ page: sessPage, pageSize, itemCount: sessTotal, onChange: (p: number) => { sessPage = p; loadSessions() } }"
-          />
+          >
+            <template #empty>
+              <EmptyState title="暂无会话记录" />
+            </template>
+          </n-data-table>
         </n-card>
       </n-tab-pane>
     </n-tabs>
 
-    <n-drawer v-model:show="showDrawer" :width="720" placement="right">
+    <n-drawer v-model:show="showDrawer" :width="drawerWidth" placement="right">
       <n-drawer-content :title="detail ? `对话详情 #${detail.id}` : '对话详情'" closable>
-        <div v-if="!detail" class="loading-hint">加载中…</div>
+        <div v-if="detailError" class="drawer-error">{{ detailError }}</div>
+        <div v-else-if="!detail" class="empty-hint">加载中…</div>
         <template v-else>
-          <n-descriptions :column="2" size="small" bordered>
+          <n-descriptions :column="2" size="small" class="kv">
             <n-descriptions-item label="模型">
               <span class="mono">{{ detail.model }}</span>
             </n-descriptions-item>
@@ -265,14 +301,12 @@ onMounted(load)
               </span>
             </n-descriptions-item>
             <n-descriptions-item label="状态">
-              <n-tag size="small" :bordered="false" :type="detail.status === 'ok' ? 'success' : 'error'">
-                {{ detail.status === 'ok' ? '成功' : '失败' }}
-              </n-tag>
+              <span class="status"><i class="status-dot" :class="detail.status === 'ok' ? 'ok' : 'err'"></i>{{ detail.status === 'ok' ? '成功' : '失败' }}</span>
             </n-descriptions-item>
           </n-descriptions>
 
           <div class="raw-toggle">
-            <span>原始 JSON</span>
+            <span class="muted">原始 JSON</span>
             <n-switch v-model:value="showRaw" size="small" />
           </div>
 
@@ -294,7 +328,7 @@ onMounted(load)
                 <IrContent :blocks="replyBlocks" role="assistant" />
               </div>
             </div>
-            <div v-else class="empty-hint">请求内容为空或 IR 解析失败</div>
+            <EmptyState v-else title="请求内容为空或 IR 解析失败" />
           </template>
 
           <template v-else>
@@ -307,11 +341,12 @@ onMounted(load)
       </n-drawer-content>
     </n-drawer>
 
-    <n-drawer v-model:show="showSessDrawer" :width="720" placement="right">
+    <n-drawer v-model:show="showSessDrawer" :width="drawerWidth" placement="right">
       <n-drawer-content :title="sessDetail ? `会话 ${sessDetail.session_id}` : '会话详情'" closable>
-        <div v-if="!sessDetail" class="loading-hint">加载中…</div>
+        <div v-if="sessDetailError" class="drawer-error">{{ sessDetailError }}</div>
+        <div v-else-if="!sessDetail" class="empty-hint">加载中…</div>
         <template v-else>
-          <n-descriptions :column="2" size="small" bordered>
+          <n-descriptions :column="2" size="small" class="kv">
             <n-descriptions-item label="会话 ID" :span="2">
               <span class="mono ua-text">{{ sessDetail.session_id }}</span>
             </n-descriptions-item>
@@ -338,9 +373,7 @@ onMounted(load)
               </span>
             </n-descriptions-item>
             <n-descriptions-item label="状态">
-              <n-tag size="small" :bordered="false" :type="sessDetail.status === 'ok' ? 'success' : 'error'">
-                {{ sessDetail.status === 'ok' ? '成功' : '失败' }}
-              </n-tag>
+              <span class="status"><i class="status-dot" :class="sessDetail.status === 'ok' ? 'ok' : 'err'"></i>{{ sessDetail.status === 'ok' ? '成功' : '失败' }}</span>
             </n-descriptions-item>
           </n-descriptions>
 
@@ -353,7 +386,7 @@ onMounted(load)
               </div>
             </template>
           </div>
-          <div v-else class="empty-hint">会话内容为空或解析失败</div>
+          <EmptyState v-else title="会话内容为空或解析失败" />
         </template>
       </n-drawer-content>
     </n-drawer>
@@ -361,47 +394,61 @@ onMounted(load)
 </template>
 
 <style scoped>
-.loading-hint,
-.empty-hint {
-  padding: 40px 0;
-  text-align: center;
-  color: var(--text-4);
-  font-size: 13px;
+/* 抽屉内的键值表：无边框，靠令牌排版 */
+.kv :deep(.n-descriptions-table-header) {
+  padding: var(--s2) var(--s3) 0 0;
+  color: var(--text-3);
+  font-size: var(--t-sm);
+  font-weight: 500;
+  text-align: left;
+}
+.kv :deep(.n-descriptions-table-content) {
+  padding: 0 var(--s3) var(--s2) 0;
+  color: var(--text-2);
+  font-size: var(--t-base);
+  vertical-align: top;
+}
+.drawer-error {
+  margin-bottom: var(--s3);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--border);
+  border-left: 2px solid var(--err);
+  border-radius: var(--r-md);
+  background: var(--bg-subtle);
+  color: var(--err);
+  font-size: var(--t-sm);
 }
 .ua-text {
-  font-size: 12.5px;
+  font-size: var(--t-sm);
   word-break: break-all;
 }
 .tokens-extra {
   color: var(--text-3);
-  font-size: 12px;
+  font-size: var(--t-sm);
 }
 .raw-toggle {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  gap: 8px;
-  margin: 16px 0 4px;
-  font-size: 13px;
-  color: var(--text-3);
+  gap: var(--s2);
+  margin: var(--s4) 0 var(--s1);
 }
 .system-collapse {
-  margin-top: 12px;
+  margin-top: var(--s3);
 }
 .sys-title {
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: var(--t-sm);
 }
+/* 内嵌块：bg-subtle 底 + 1px 描边，不用面板色 */
 .sys-text {
-  margin: 6px 0 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--panel-bg);
-  backdrop-filter: var(--panel-blur);
-  -webkit-backdrop-filter: var(--panel-blur);
-  border: 1px solid var(--border-soft);
+  margin: var(--s2) 0 0;
+  padding: var(--s3);
+  border-radius: var(--r-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: var(--t-sm);
   line-height: 1.6;
   max-height: 320px;
   overflow: auto;
@@ -413,54 +460,57 @@ onMounted(load)
 .msg-list {
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  margin-top: 16px;
+  gap: var(--s4);
+  margin-top: var(--s4);
 }
+/* 角色左边框：助手=accent，用户=border-strong，系统/工具=text-4 */
 .msg {
-  border-left: 2px solid var(--panel-divider);
-  padding: 2px 0 2px 14px;
+  border-left: 2px solid var(--border-strong);
+  padding: var(--s1) 0 var(--s1) var(--s3);
   min-width: 0;
 }
 .msg.assistant {
-  border-left-color: var(--brand);
+  border-left-color: var(--accent);
+}
+.msg.system,
+.msg.tool {
+  border-left-color: var(--text-4);
 }
 .msg-role {
-  font-size: 12px;
+  font-size: var(--t-sm);
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--text-3);
-  margin-bottom: 6px;
+  margin-bottom: var(--s1);
 }
 .msg.assistant .msg-role {
-  color: var(--brand-hover);
-}
-.msg-marker {
-  margin: 4px 0;
-  padding: 6px 12px;
-  text-align: center;
-  font-size: 12px;
-  color: var(--text-4);
-  border-top: 1px dashed var(--border-soft);
-  border-bottom: 1px dashed var(--border-soft);
+  color: var(--accent-text);
 }
 .msg-role.reply {
-  color: var(--brand-2);
+  color: var(--accent-text);
+}
+.msg-marker {
+  margin: var(--s1) 0;
+  padding: var(--s1) var(--s3);
+  text-align: center;
+  font-size: var(--t-sm);
+  color: var(--text-4);
+  border-top: 1px dashed var(--border);
+  border-bottom: 1px dashed var(--border);
 }
 .raw-title {
-  margin: 14px 0 6px;
-  font-size: 12px;
+  margin: var(--s3) 0 var(--s2);
+  font-size: var(--t-sm);
   font-weight: 600;
   color: var(--text-3);
 }
 .raw-block {
   margin: 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--panel-bg);
-  backdrop-filter: var(--panel-blur);
-  -webkit-backdrop-filter: var(--panel-blur);
-  border: 1px solid var(--border-soft);
-  font-size: 12.5px;
+  padding: var(--s3);
+  border-radius: var(--r-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  font-size: var(--t-sm);
   line-height: 1.6;
   max-height: 480px;
   overflow: auto;

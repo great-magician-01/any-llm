@@ -1,7 +1,7 @@
 <script setup lang="ts">
-/** 概览页的余额/额度看板（经典/毛玻璃两套 Dashboard 共用）：每个上游一行，
- * quota 厂商（kimi-coding）展示 5h/周/月窗口的已用百分比进度条，balance 厂商
- * （DeepSeek/阶跃）展示余额。数据来自后端定期抓取的快照（listLatestBalances）。 */
+/** 概览页的余额/额度看板：每个上游一行，quota 厂商（kimi-coding）展示 5h/周/月窗口的
+ * 已用百分比进度条，balance 厂商（DeepSeek/阶跃）展示余额。数据来自后端定期抓取的快照
+ * （listLatestBalances）。 */
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import type { Upstream } from '@/api/upstreams'
@@ -9,12 +9,13 @@ import type { BalanceSnapshot } from '@/api/balances'
 import { quotaPercentFromString, quotaStatusFromString, type QuotaStatus } from '@/utils/quota'
 import { balanceView, balanceTooltip, formatFetchedAt, type BalanceView, type QuotaWindowView } from '@/utils/balance'
 import { isExpired } from '@/utils/upstreamStatus'
+import EmptyState from './EmptyState.vue'
 
 const props = defineProps<{
   upstreams: Upstream[]
   /** upstream id -> 最新余额/额度快照；无快照的上游不进看板 */
   snapshots: Record<number, BalanceSnapshot>
-  /** 点击行跳转的上游管理页路径（由 Dashboard 按当前套件算好：/upstreams 或 /glass/upstreams） */
+  /** 点击行跳转的上游管理页路径 */
   to: string
 }>()
 
@@ -60,7 +61,11 @@ function statusOf(w: QuotaWindowView): QuotaStatus {
 
 <template>
   <n-card title="余额 / 额度" class="panel">
-    <div v-if="rows.length === 0" class="empty-hint">暂无余额/额度数据，支持的上游会定期自动抓取</div>
+    <EmptyState
+      v-if="rows.length === 0"
+      title="暂无余额/额度数据"
+      hint="支持的上游会定期自动抓取"
+    />
     <div v-else class="bal-list">
       <div
         v-for="r in rows"
@@ -86,9 +91,9 @@ function statusOf(w: QuotaWindowView): QuotaStatus {
                 type="line"
                 :percentage="pctOf(w)"
                 :status="statusOf(w)"
-                :height="5"
+                :height="4"
                 :show-indicator="false"
-                border-radius="3px"
+                border-radius="2px"
               />
             </template>
           </div>
@@ -100,18 +105,12 @@ function statusOf(w: QuotaWindowView): QuotaStatus {
 </template>
 
 <style scoped>
-.empty-hint {
-  padding: 36px 0;
-  text-align: center;
-  color: var(--text-4);
-  font-size: 13px;
-}
 .bal-row {
   padding: 10px 0;
   cursor: pointer;
 }
 .bal-row + .bal-row {
-  border-top: 1px solid var(--border-soft);
+  border-top: 1px solid var(--border);
 }
 .bal-row:first-child {
   padding-top: 2px;
@@ -126,9 +125,9 @@ function statusOf(w: QuotaWindowView): QuotaStatus {
   margin-bottom: 6px;
 }
 .bal-name {
-  font-size: 13px;
+  font-size: var(--t-base);
   font-weight: 600;
-  color: var(--text);
+  color: var(--text-1);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -139,7 +138,7 @@ function statusOf(w: QuotaWindowView): QuotaStatus {
 .bal-time {
   margin-left: auto;
   flex: none;
-  font-size: 11px;
+  font-size: var(--t-xs);
   color: var(--text-4);
 }
 .bal-windows {
@@ -154,9 +153,9 @@ function statusOf(w: QuotaWindowView): QuotaStatus {
 }
 .w-text {
   display: block;
-  font-size: 12px;
-  color: var(--text-3);
   margin-bottom: 3px;
+  font-size: var(--t-sm);
+  color: var(--text-3);
 }
 .dim .w-text {
   color: var(--text-4);
@@ -166,9 +165,9 @@ function statusOf(w: QuotaWindowView): QuotaStatus {
   color: var(--text-4);
 }
 .bal-amount {
-  font-size: 15px;
+  font-size: var(--t-md);
   font-weight: 600;
-  color: var(--text);
+  color: var(--text-1);
 }
 .dim .bal-amount {
   color: var(--text-4);

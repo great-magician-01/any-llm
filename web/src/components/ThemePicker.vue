@@ -1,158 +1,79 @@
 <script setup lang="ts">
-import { NPopover } from 'naive-ui'
-import { computed, ref } from 'vue'
-import { useTheme } from '../composables/useTheme'
-import { THEMES, type ThemeDef } from '@/utils/themes'
-import AppIcon from './AppIcon.vue'
+import { computed } from 'vue'
+import { useTheme } from '@/composables/useTheme'
+import { THEMES } from '@/utils/themes'
 
+/**
+ * 外观切换：一排主题色点（底色 = 主题背景，中心点 = 强调色）+ 当前主题名。
+ * 选中即生效，没有二级菜单——主题是一次性选择，不是连续调参。
+ */
 const { theme, setTheme } = useTheme()
-
-/** 选中即收起：主题是一次性的选择，不是多选/连续调参 */
-const show = ref(false)
 const current = computed(() => THEMES.find((t) => t.id === theme.value) ?? THEMES[0])
-const swatchOf = (t: ThemeDef) => `linear-gradient(135deg, ${t.swatch[0]}, ${t.swatch[1]})`
-
-function pick(t: ThemeDef) {
-  setTheme(t.id)
-  show.value = false
-}
 </script>
 
 <template>
-  <n-popover v-model:show="show" trigger="click" placement="bottom-end" :show-arrow="false">
-    <template #trigger>
-      <button
-        type="button"
-        class="theme-picker"
-        :aria-label="`界面主题：${current.name}`"
-        :title="`界面主题：${current.name}`"
-      >
-        <span class="dot" :style="{ background: current.preview }">
-          <span class="dot-core" :style="{ background: swatchOf(current) }"></span>
-        </span>
-      </button>
-    </template>
-    <div class="theme-menu">
-      <div class="menu-title">界面主题</div>
+  <div class="theme-picker">
+    <div class="theme-row" role="radiogroup" aria-label="界面主题">
       <button
         v-for="t in THEMES"
         :key="t.id"
         type="button"
-        class="theme-option"
+        class="sw"
         :class="{ on: t.id === theme }"
-        @click="pick(t)"
-      >
-        <span class="thumb" :style="{ background: t.preview }">
-          <span class="thumb-core" :style="{ background: swatchOf(t) }"></span>
-        </span>
-        <span class="option-text">
-          <span class="option-name">{{ t.name }}</span>
-          <span class="option-hint">{{ t.hint }}</span>
-        </span>
-        <AppIcon v-if="t.id === theme" name="check" :size="14" class="option-check" />
-      </button>
+        role="radio"
+        :aria-checked="t.id === theme"
+        :aria-label="t.name"
+        :title="t.name + ' · ' + t.hint"
+        :style="{ '--sw-bg': t.css.bg, '--sw-accent': t.css.accent }"
+        @click="setTheme(t.id)"
+      ></button>
     </div>
-  </n-popover>
+    <div class="theme-caption">主题 · <span class="theme-name">{{ current.name }}</span></div>
+  </div>
 </template>
 
 <style scoped>
-/* 按钮外观沿用原 ThemeToggle / AccentPicker：同尺寸同边框，
-   内容换成「当前主题底色 + 品牌渐变点」的两层缩略图 */
-.theme-picker {
-  display: inline-flex;
+.theme-row {
+  display: flex;
   align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 26px;
-  flex: none;
+  gap: 6px;
+}
+.sw {
+  position: relative;
+  width: 22px;
+  height: 22px;
   padding: 0;
-  border: 1px solid var(--border-soft);
-  border-radius: 8px;
-  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: 50%;
+  background: var(--sw-bg);
   cursor: pointer;
-  transition:
-    border-color 0.15s ease,
-    background 0.15s ease;
+  transition: box-shadow var(--dur) var(--ease);
 }
-.theme-picker:hover {
-  border-color: var(--brand-border);
-}
-.dot {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 15px;
-  height: 15px;
-  border-radius: 4px;
-  flex: none;
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2);
-}
-.dot-core {
+.sw::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto;
   width: 8px;
   height: 8px;
   border-radius: 50%;
+  background: var(--sw-accent);
 }
-.theme-menu {
-  min-width: 168px;
+.sw:hover {
+  box-shadow:
+    0 0 0 2px var(--bg),
+    0 0 0 3px var(--border-strong);
 }
-.menu-title {
-  font-size: 12px;
-  color: var(--text-3);
-  padding: 2px 4px 8px;
+.sw.on,
+.sw:focus-visible {
+  outline: none;
+  box-shadow:
+    0 0 0 2px var(--bg),
+    0 0 0 3.5px var(--accent);
 }
-.theme-option {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
-  padding: 7px 8px;
-  border: none;
-  border-radius: 8px;
-  background: transparent;
-  color: var(--text-2);
-  font-size: 13px;
-  cursor: pointer;
-  text-align: left;
-  transition:
-    color 0.15s ease,
-    background 0.15s ease;
-}
-.theme-option:hover {
-  color: var(--text);
-  background: rgba(148, 163, 184, 0.1);
-}
-.theme-option.on {
-  color: var(--brand-hover);
-  font-weight: 600;
-}
-/* 缩略图：主题底色 + 居中品牌渐变点，一眼区分明暗与机体色 */
-.thumb {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 30px;
-  height: 20px;
-  border-radius: 6px;
-  flex: none;
-  box-shadow: inset 0 0 0 1px var(--border-soft);
-}
-.thumb-core {
-  width: 9px;
-  height: 9px;
-  border-radius: 50%;
-}
-.option-text {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  line-height: 1.25;
-}
-.option-hint {
-  font-size: 11px;
-  font-weight: 400;
+.theme-caption {
+  padding-top: 8px;
+  font-size: var(--t-xs);
   color: var(--text-4);
-}
-.option-check {
-  color: var(--brand-hover);
 }
 </style>

@@ -200,7 +200,7 @@ const hasTotalRow = computed(() => props.series.length > 1 && props.mode === 'st
         text-anchor="middle"
         class="tick"
       >{{ lb }}</text>
-      <!-- 数据柱（fill 走 style：系列色可以是 var(--brand) 这类 CSS 变量） -->
+      <!-- 数据柱（fill 走 style：系列色可以是 var(--chart-1) 这类 CSS 变量） -->
       <path
         v-for="r in rects"
         :key="r.key"
@@ -269,17 +269,17 @@ const hasTotalRow = computed(() => props.series.length > 1 && props.mode === 'st
   display: block;
 }
 .grid-line {
-  stroke: var(--border-soft);
+  stroke: var(--border);
   stroke-width: 1;
 }
 .guide-line {
-  stroke: rgba(148, 163, 184, 0.35);
+  stroke: var(--border-strong);
   stroke-dasharray: 3 3;
 }
 .tick {
   font-size: 10.5px;
   fill: var(--text-4);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--mono);
 }
 path {
   transition: fill-opacity 0.15s ease;
@@ -290,10 +290,9 @@ path {
   min-width: 132px;
   padding: 8px 10px;
   border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--tip-bg);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(6px);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-pop);
   z-index: 5;
 }
 .tip-title {
@@ -327,6 +326,6 @@ path {
 .tip-total {
   margin-top: 3px;
   padding-top: 4px;
-  border-top: 1px solid var(--border-soft);
+  border-top: 1px solid var(--border);
 }
 </style>

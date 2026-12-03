@@ -4,6 +4,7 @@ import type { Upstream, UsageTotals } from '@/api/upstreams'
 import { isExpired } from '@/utils/upstreamStatus'
 import { formatInt } from '@/utils/format'
 import { quotaPercent, quotaStatus, type QuotaStatus } from '@/utils/quota'
+import EmptyState from './EmptyState.vue'
 
 const props = defineProps<{
   upstreams: Upstream[]
@@ -35,7 +36,9 @@ function quotas(u: Upstream): Quota[] {
     label,
     used: used ?? 0,
     limit,
-    text: t ? `${label} ${formatInt(used ?? 0)}${limit > 0 ? ' / ' + formatInt(limit) : ''}` : `${label} —`,
+    text: t
+      ? label + ' ' + formatInt(used ?? 0) + (limit > 0 ? ' / ' + formatInt(limit) : '')
+      : label + ' —',
   })
   return [mk('日', t?.daily_tokens, u.daily_token_limit), mk('月', t?.monthly_tokens, u.monthly_token_limit)]
 }
@@ -51,7 +54,7 @@ function statusOf(q: Quota): QuotaStatus {
 
 <template>
   <n-card title="上游用量" class="panel">
-    <div v-if="rows.length === 0" class="empty-hint">暂无上游</div>
+    <EmptyState v-if="rows.length === 0" title="暂无上游" />
     <div v-else class="up-list">
       <div
         v-for="u in rows"
@@ -71,9 +74,9 @@ function statusOf(q: Quota): QuotaStatus {
               type="line"
               :percentage="pct(q)"
               :status="statusOf(q)"
-              :height="5"
+              :height="4"
               :show-indicator="false"
-              border-radius="3px"
+              border-radius="2px"
             />
           </div>
         </div>
@@ -83,17 +86,11 @@ function statusOf(q: Quota): QuotaStatus {
 </template>
 
 <style scoped>
-.empty-hint {
-  padding: 36px 0;
-  text-align: center;
-  color: var(--text-4);
-  font-size: 13px;
-}
 .up-row {
   padding: 10px 0;
 }
 .up-row + .up-row {
-  border-top: 1px solid var(--border-soft);
+  border-top: 1px solid var(--border);
 }
 .up-row:first-child {
   padding-top: 2px;
@@ -108,9 +105,9 @@ function statusOf(q: Quota): QuotaStatus {
   margin-bottom: 6px;
 }
 .up-name {
-  font-size: 13px;
+  font-size: var(--t-base);
   font-weight: 600;
-  color: var(--text);
+  color: var(--text-1);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -130,9 +127,9 @@ function statusOf(q: Quota): QuotaStatus {
 }
 .q-text {
   display: block;
-  font-size: 12px;
-  color: var(--text-3);
   margin-bottom: 3px;
+  font-size: var(--t-sm);
+  color: var(--text-3);
 }
 .dim .q-text {
   color: var(--text-4);

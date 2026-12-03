@@ -1,16 +1,27 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, onMounted, onUnmounted } from 'vue'
 import { NDrawer, NDrawerContent, NButton } from 'naive-ui'
 import AppIcon from './AppIcon.vue'
 import { useClipboard } from '../composables/useClipboard'
 
-// 客户端接入文档抽屉：Keys 两套皮肤共用一份（内容随当前部署地址 origin 生成）。
+// 客户端接入文档抽屉：与 AgentConfigDrawer 共用一份（内容随当前部署地址 origin 生成）。
 defineProps<{ show: boolean }>()
 const emit = defineEmits<{ 'update:show': [boolean] }>()
 
 const { copyText } = useClipboard()
 
 const origin = computed(() => window.location.origin)
+
+// 抽屉宽度：窄视口按视口钳制，不写死 680
+const viewportWidth = ref(typeof window === 'undefined' ? 1280 : window.innerWidth)
+const drawerWidth = computed(() => Math.min(680, Math.max(320, viewportWidth.value - 32)))
+
+function onResize() {
+  viewportWidth.value = window.innerWidth
+}
+
+onMounted(() => window.addEventListener('resize', onResize))
+onUnmounted(() => window.removeEventListener('resize', onResize))
 
 // 示例代码块。模型名占位用「upstream名称/模型名」，与 /v1/models 返回的 id 一致。
 const snips = computed(() => ({
@@ -65,7 +76,7 @@ export ANTHROPIC_MODEL=upstream名称/模型名  # 可选，或模型别名`,
 </script>
 
 <template>
-  <n-drawer :show="show" @update:show="(v: boolean) => emit('update:show', v)" :width="680" placement="right">
+  <n-drawer :show="show" @update:show="(v: boolean) => emit('update:show', v)" :width="drawerWidth" placement="right">
     <n-drawer-content title="使用文档 · 客户端接入" closable>
       <div class="doc">
         <section class="doc-section">
@@ -86,8 +97,8 @@ export ANTHROPIC_MODEL=upstream名称/模型名  # 可选，或模型别名`,
           <div class="code-block">
             <div class="code-head">
               <span>OpenAI 对话（流式）</span>
-              <n-button size="tiny" quaternary @click="copyText(snips.curlOpenAI, $event)">
-                <template #icon><AppIcon name="copy" :size="12" /></template>
+              <n-button size="small" secondary @click="copyText(snips.curlOpenAI, $event)">
+                <template #icon><AppIcon name="copy" :size="13" /></template>
                 复制
               </n-button>
             </div>
@@ -96,8 +107,8 @@ export ANTHROPIC_MODEL=upstream名称/模型名  # 可选，或模型别名`,
           <div class="code-block">
             <div class="code-head">
               <span>Anthropic 对话</span>
-              <n-button size="tiny" quaternary @click="copyText(snips.curlAnthropic, $event)">
-                <template #icon><AppIcon name="copy" :size="12" /></template>
+              <n-button size="small" secondary @click="copyText(snips.curlAnthropic, $event)">
+                <template #icon><AppIcon name="copy" :size="13" /></template>
                 复制
               </n-button>
             </div>
@@ -106,8 +117,8 @@ export ANTHROPIC_MODEL=upstream名称/模型名  # 可选，或模型别名`,
           <div class="code-block">
             <div class="code-head">
               <span>列出当前密钥可用模型</span>
-              <n-button size="tiny" quaternary @click="copyText(snips.curlModels, $event)">
-                <template #icon><AppIcon name="copy" :size="12" /></template>
+              <n-button size="small" secondary @click="copyText(snips.curlModels, $event)">
+                <template #icon><AppIcon name="copy" :size="13" /></template>
                 复制
               </n-button>
             </div>
@@ -120,8 +131,8 @@ export ANTHROPIC_MODEL=upstream名称/模型名  # 可选，或模型别名`,
           <div class="code-block">
             <div class="code-head">
               <span>chat.completions</span>
-              <n-button size="tiny" quaternary @click="copyText(snips.openaiSdk, $event)">
-                <template #icon><AppIcon name="copy" :size="12" /></template>
+              <n-button size="small" secondary @click="copyText(snips.openaiSdk, $event)">
+                <template #icon><AppIcon name="copy" :size="13" /></template>
                 复制
               </n-button>
             </div>
@@ -134,8 +145,8 @@ export ANTHROPIC_MODEL=upstream名称/模型名  # 可选，或模型别名`,
           <div class="code-block">
             <div class="code-head">
               <span>messages.create</span>
-              <n-button size="tiny" quaternary @click="copyText(snips.anthropicSdk, $event)">
-                <template #icon><AppIcon name="copy" :size="12" /></template>
+              <n-button size="small" secondary @click="copyText(snips.anthropicSdk, $event)">
+                <template #icon><AppIcon name="copy" :size="13" /></template>
                 复制
               </n-button>
             </div>
@@ -145,12 +156,12 @@ export ANTHROPIC_MODEL=upstream名称/模型名  # 可选，或模型别名`,
 
         <section class="doc-section">
           <h3>Claude Code</h3>
-          <p class="doc-note">设置以下环境变量后正常启动即可，模型用 <code class="mono">upstream名称/模型名</code> 或别名。密钥列表每行的 <code class="mono">claude-code</code> 按钮可生成含该密钥的完整环境变量段（可自定义 fable / opus / sonnet / haiku / 主会话 / 子代理各槽位的模型映射与 <code class="mono">[1M]</code> 上下文标记，变量集与 cc-switch 一致），整段追加到 <code class="mono">~/.bashrc</code> 或 <code class="mono">~/.zshrc</code> 后 <code class="mono">source</code> 生效；新建密钥后的弹窗里也有同款入口。</p>
+          <p class="doc-note">设置以下环境变量后正常启动即可，模型用 <code class="mono">upstream名称/模型名</code> 或别名。密钥列表每行的「更多」菜单里点「导出 claude-code 配置」可生成含该密钥的完整环境变量段（可自定义 fable / opus / sonnet / haiku / 主会话 / 子代理各槽位的模型映射与 <code class="mono">[1M]</code> 上下文标记，变量集与 cc-switch 一致），整段追加到 <code class="mono">~/.bashrc</code> 或 <code class="mono">~/.zshrc</code> 后 <code class="mono">source</code> 生效；新建密钥后的弹窗里也有同款入口。</p>
           <div class="code-block">
             <div class="code-head">
               <span>环境变量</span>
-              <n-button size="tiny" quaternary @click="copyText(snips.claudeCode, $event)">
-                <template #icon><AppIcon name="copy" :size="12" /></template>
+              <n-button size="small" secondary @click="copyText(snips.claudeCode, $event)">
+                <template #icon><AppIcon name="copy" :size="13" /></template>
                 复制
               </n-button>
             </div>
@@ -161,7 +172,7 @@ export ANTHROPIC_MODEL=upstream名称/模型名  # 可选，或模型别名`,
         <section class="doc-section">
           <h3>客户端配置一键导出</h3>
           <p class="doc-note">
-            密钥列表每行的 <code class="mono">opencode</code> / <code class="mono">OMP</code> / <code class="mono">pi</code> / <code class="mono">dsh</code> / <code class="mono">claude-code</code> 按钮会生成含该密钥的完整客户端配置（受限密钥只导出白名单内的模型），新建密钥后的弹窗里也提供同样的按钮。opencode / OMP / pi / dsh 直接复制配置文本，粘贴进对应客户端的配置文件即可（pi 的 JSON 合并进 <code class="mono">~/.pi/agent/models.json</code> 的 providers 段；dsh 的文本包含 settings.yaml 与 .credentials.yaml 两段，按段头注释分别粘贴）；claude-code 会先弹出模型槽位映射弹窗，确认后复制追加到 shell 配置文件的环境变量段。页头的「Agent 配置」按钮把这几个已接入 agent 的配置文件位置与粘贴步骤集中成文档抽屉，并按选中的密钥生成配置预览与一键复制。
+            密钥列表每行的「更多」菜单里提供导出 opencode / omp / pi / dsh / claude-code 配置的入口，会生成含该密钥的完整客户端配置（受限密钥只导出白名单内的模型），新建密钥后的弹窗里也提供同样的一组导出按钮。opencode / omp / pi / dsh 直接复制配置文本，粘贴进对应客户端的配置文件即可（pi 的 JSON 合并进 <code class="mono">~/.pi/agent/models.json</code> 的 providers 段；dsh 的文本包含 settings.yaml 与 .credentials.yaml 两段，按段头注释分别粘贴）；claude-code 会先弹出模型槽位映射弹窗，确认后复制追加到 shell 配置文件的环境变量段。页头的「Agent 配置」按钮把这几个已接入 agent 的配置文件位置与粘贴步骤集中成文档抽屉，并按选中的密钥生成配置预览与一键复制。
           </p>
         </section>
 
@@ -184,59 +195,53 @@ export ANTHROPIC_MODEL=upstream名称/模型名  # 可选，或模型别名`,
 .doc {
   display: flex;
   flex-direction: column;
-  gap: 22px;
-  padding-bottom: 8px;
+  gap: var(--s5);
+  padding-bottom: var(--s2);
 }
 .doc-section h3 {
-  margin: 0 0 10px;
-  font-size: 14px;
+  margin: 0 0 var(--s2);
+  font-size: var(--t-md);
   font-weight: 600;
-  color: var(--text);
+  color: var(--text-1);
 }
 .doc-section ul {
   margin: 0;
-  padding-left: 18px;
+  padding-left: var(--s4);
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  font-size: 13px;
+  gap: var(--s1);
+  font-size: var(--t-base);
   color: var(--text-2);
   line-height: 1.7;
 }
 .doc-note {
-  margin: 10px 0 0;
-  font-size: 13px;
+  margin: var(--s2) 0 0;
+  font-size: var(--t-base);
   color: var(--text-3);
   line-height: 1.7;
 }
-.chip {
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: rgba(148, 163, 184, 0.12);
-  color: var(--text-2);
-  font-size: 12px;
-}
 .code-block {
-  margin-top: 10px;
-  border: 1px solid var(--border-soft);
-  border-radius: 8px;
+  margin-top: var(--s2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
   overflow: hidden;
 }
 .code-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 4px 8px 4px 12px;
-  font-size: 12px;
+  gap: var(--s2);
+  padding: var(--s1) var(--s2) var(--s1) var(--s3);
+  font-size: var(--t-sm);
   color: var(--text-3);
-  background: rgba(148, 163, 184, 0.08);
-  border-bottom: 1px solid var(--border-soft);
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border);
 }
 .code-body {
   margin: 0;
-  padding: 12px;
+  padding: var(--s3);
   overflow-x: auto;
-  font-size: 12.5px;
+  font-size: var(--t-sm);
   line-height: 1.6;
   color: var(--text-2);
 }

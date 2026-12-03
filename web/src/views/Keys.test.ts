@@ -52,6 +52,22 @@ async function open() {
   await flush()
 }
 
+/**
+ * 按可见文案点击任意元素：下拉菜单项不是 <button>（clickButton 只找按钮），
+ * 这里在 body 里找文案完全一致、层级最深的那个元素再点。
+ */
+async function clickText(label: string) {
+  const norm = (s: string) => s.replace(/\s+/g, '')
+  const target = norm(label)
+  const els = Array.from(document.body.querySelectorAll<HTMLElement>('*')).filter(
+    (e) => norm(e.textContent ?? '') === target,
+  )
+  const el = els.sort((a, b) => a.querySelectorAll('*').length - b.querySelectorAll('*').length)[0]
+  if (!el) throw new Error(`未找到元素「${label}」`)
+  el.click()
+  await flush()
+}
+
 describe('Keys 页', () => {
   it('打开页面拉取密钥与用量并渲染 label', async () => {
     await open()
@@ -62,12 +78,13 @@ describe('Keys 页', () => {
     expect(messagesOf('error')).toHaveLength(0)
   })
 
-  it('删除：确认框出现后确认，DELETE 该 id 并刷新列表', async () => {
+  it('删除：更多菜单里点删除，二次确认后 DELETE 该 id 并刷新列表', async () => {
     await open()
 
+    await clickButton('更多')
+    await clickText('删除密钥')
+    expect(bodyHas('确定删除此密钥？')).toBe(true)
     await clickButton('删除')
-    expect(bodyHas('确定删除此 key？')).toBe(true)
-    await clickButton('确认')
 
     expect(api.callsTo('delete', '/keys/1')).toHaveLength(1)
     expect(api.callsTo('get', '/keys').length).toBeGreaterThanOrEqual(2)

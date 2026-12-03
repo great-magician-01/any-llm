@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, computed, onMounted, onUnmounted } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { useRouter } from 'vue-router'
 import { useMessage } from 'naive-ui'
 import { fetchUsageOverview, type UsageOverviewModel, type UsageOverviewTotals, type UsageDayStat } from '@/api/usage'
 import { listUpstreams, type Upstream, type UsageTotals } from '@/api/upstreams'
@@ -8,15 +8,15 @@ import { listKeys } from '@/api/keys'
 import { listLatestBalances, type BalanceSnapshot } from '@/api/balances'
 import { errText } from '@/utils/errText'
 import { formatCompact, formatInt, formatPercent } from '@/utils/format'
-import { suitePath } from '@/utils/suite'
 import { useClipboard } from '@/composables/useClipboard'
+import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import AppIcon from '@/components/AppIcon.vue'
+import EmptyState from '@/components/EmptyState.vue'
 import UsageCalendar from '@/components/UsageCalendar.vue'
 import UpstreamUsagePanel from '@/components/UpstreamUsagePanel.vue'
 import BalanceBoard from '@/components/BalanceBoard.vue'
 
-const route = useRoute()
 const router = useRouter()
 const message = useMessage()
 const { copyText } = useClipboard()
@@ -102,46 +102,38 @@ onUnmounted(() => clearInterval(timer))
 
 <template>
   <div>
-    <header class="page-header">
-      <div>
-        <h1>概览</h1>
-        <p>网关运行状态一览，每 30 秒自动刷新</p>
-      </div>
-      <div class="page-header-side">
-        <n-button quaternary circle :loading="loading" @click="load()">
+    <PageHeader title="概览" description="网关运行状态一览，每 30 秒自动刷新">
+      <template #actions>
+        <n-button quaternary circle :loading="loading" aria-label="刷新" title="刷新" @click="load()">
           <template #icon><AppIcon name="refresh" :size="16" /></template>
         </n-button>
-      </div>
-    </header>
+      </template>
+    </PageHeader>
 
     <div class="stat-grid">
       <StatCard
         label="今日 Token"
         :value="formatCompact(today.tokens)"
-        :sub="`今日请求 ${formatInt(today.requests)} 次`"
+        :sub="'今日请求 ' + formatInt(today.requests) + ' 次'"
         icon="bolt"
-        accent="blue"
       />
       <StatCard
         label="本月 Token"
         :value="formatCompact(month.tokens)"
-        :sub="`本月请求 ${formatInt(month.requests)} 次`"
+        :sub="'本月请求 ' + formatInt(month.requests) + ' 次'"
         icon="chart"
-        accent="cyan"
       />
       <StatCard
         label="今日成功率"
         :value="todayRate"
-        :sub="today.requests ? `成功 ${formatInt(today.ok)} · 失败 ${formatInt(today.error)}` : '今日暂无请求'"
+        :sub="today.requests ? '成功 ' + formatInt(today.ok) + ' · 失败 ' + formatInt(today.error) : '今日暂无请求'"
         icon="pulse"
-        accent="green"
       />
       <StatCard
         label="累计 Token"
         :value="formatCompact(allTime.tokens)"
-        :sub="`累计请求 ${formatInt(allTime.requests)} 次`"
+        :sub="'累计请求 ' + formatInt(allTime.requests) + ' 次'"
         icon="check"
-        accent="violet"
       />
     </div>
 
@@ -150,7 +142,7 @@ onUnmounted(() => clearInterval(timer))
     <div class="dash-grid">
       <div class="dash-col">
         <n-card title="本月模型用量 Top" class="panel">
-          <div v-if="topModels.length === 0" class="empty-hint">本月暂无用量数据</div>
+          <EmptyState v-if="topModels.length === 0" title="本月暂无用量数据" />
           <div v-else class="rank-list">
             <div v-for="m in topModels" :key="m.group_key" class="rank-item">
               <div class="rank-head">
@@ -189,15 +181,15 @@ onUnmounted(() => clearInterval(timer))
 
         <n-card title="快捷操作" class="panel">
           <div class="quick-list">
-            <n-button block class="quick-btn" @click="router.push(suitePath(route.path, '/upstreams'))">
+            <n-button block secondary class="quick-btn" @click="router.push('/upstreams')">
               <template #icon><AppIcon name="plus" :size="15" /></template>
               配置上游
             </n-button>
-            <n-button block class="quick-btn" @click="router.push(suitePath(route.path, '/keys'))">
+            <n-button block secondary class="quick-btn" @click="router.push('/keys')">
               <template #icon><AppIcon name="key" :size="15" /></template>
               签发密钥
             </n-button>
-            <n-button block class="quick-btn" @click="copyBaseUrl($event)">
+            <n-button block secondary class="quick-btn" @click="copyBaseUrl($event)">
               <template #icon><AppIcon name="copy" :size="15" /></template>
               复制 Base URL
             </n-button>
@@ -208,7 +200,7 @@ onUnmounted(() => clearInterval(timer))
           </p>
         </n-card>
 
-        <BalanceBoard :upstreams="upstreamRows" :snapshots="balancesByUpstream" :to="suitePath(route.path, '/upstreams')" />
+        <BalanceBoard :upstreams="upstreamRows" :snapshots="balancesByUpstream" to="/upstreams" />
       </div>
     </div>
   </div>
@@ -216,10 +208,10 @@ onUnmounted(() => clearInterval(timer))
 
 <style scoped>
 .dash-grid {
-  margin-top: 20px;
+  margin-top: var(--s5);
   display: grid;
   grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
-  gap: 20px;
+  gap: var(--s3);
   align-items: start;
 }
 @media (max-width: 900px) {
@@ -230,56 +222,53 @@ onUnmounted(() => clearInterval(timer))
 .dash-col {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: var(--s3);
   min-width: 0;
 }
-.empty-hint {
-  padding: 36px 0;
-  text-align: center;
-  color: var(--text-4);
-  font-size: 13px;
+/* 栅格里的卡片间距由 gap 负责，不要再叠加全局的 .panel + .panel 外边距 */
+.dash-col > .panel + .panel {
+  margin-top: 0;
 }
 .rank-list {
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 14px;
 }
 .rank-head {
   display: flex;
-  justify-content: space-between;
   align-items: baseline;
+  justify-content: space-between;
   gap: 12px;
 }
 .rank-name {
-  font-size: 13px;
+  font-size: var(--t-sm);
   color: var(--text-2);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .rank-val {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--brand-hover);
   flex: none;
+  font-size: var(--t-sm);
+  font-weight: 600;
+  color: var(--text-1);
 }
 .rank-bar {
   margin-top: 6px;
-  height: 6px;
-  border-radius: 3px;
-  background: var(--overlay-1);
+  height: 4px;
+  border-radius: 2px;
+  background: var(--bg-subtle);
   overflow: hidden;
 }
 .rank-bar-fill {
   height: 100%;
-  border-radius: 3px;
-  background: var(--grad);
-  box-shadow: 0 0 8px color-mix(in srgb, var(--brand) 50%, transparent);
-  transition: width 0.5s ease;
+  border-radius: 2px;
+  background: var(--accent);
+  transition: width 0.5s var(--ease);
 }
 .rank-sub {
-  margin-top: 4px;
-  font-size: 12px;
+  margin-top: 5px;
+  font-size: var(--t-xs);
   color: var(--text-4);
 }
 .res-row {
@@ -289,44 +278,44 @@ onUnmounted(() => clearInterval(timer))
   padding: 10px 0;
 }
 .res-row + .res-row {
-  border-top: 1px solid var(--border-soft);
+  border-top: 1px solid var(--border);
 }
 .res-label {
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--t-sm);
   color: var(--text-3);
 }
 .res-val {
-  font-size: 16px;
-  font-weight: 700;
-  color: var(--text);
+  font-size: var(--t-md);
+  font-weight: 600;
+  color: var(--text-1);
 }
 .res-dim {
-  font-size: 12px;
+  font-size: var(--t-xs);
   font-weight: 400;
   color: var(--text-4);
 }
 .quick-list {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--s2);
 }
 .quick-btn {
   justify-content: flex-start;
 }
 .quick-hint {
   margin: 14px 0 0;
-  font-size: 12px;
+  font-size: var(--t-sm);
   line-height: 1.7;
   color: var(--text-4);
 }
 .quick-hint code {
   padding: 1px 5px;
   border-radius: 4px;
-  background: var(--overlay-2);
+  background: var(--bg-subtle);
   color: var(--text-2);
-  font-size: 11px;
+  font-size: var(--t-xs);
 }
 </style>

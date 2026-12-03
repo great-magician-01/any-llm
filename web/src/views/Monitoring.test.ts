@@ -85,7 +85,8 @@ describe('运行监控页', () => {
     wrapper = mountPage(Monitoring)
     await flush()
 
-    const buttons = wrapper.findAll('.n-radio-button')
+    // 时间窗口改用共享的 .seg 分段控件（不再是 n-radio-button）
+    const buttons = wrapper.findAll('.seg > button')
     const day = buttons.find((el) => el.text().includes('24 小时'))
     expect(day).toBeDefined()
     await day!.trigger('click')

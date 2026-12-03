@@ -10,6 +10,8 @@ import StatCard from '@/components/StatCard.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import BarChart from '@/components/BarChart.vue'
 import DonutChart from '@/components/DonutChart.vue'
+import EmptyState from '@/components/EmptyState.vue'
+import PageHeader from '@/components/PageHeader.vue'
 import { errText } from '@/utils/errText'
 
 const groupBy = ref('model')
@@ -26,6 +28,22 @@ const pageSize = 20
 const range = ref<[number, number] | null>(currentMonthRange())
 // 清空范围 = 查看全部用量，给一个一键回到本月的入口
 const rangeShortcuts: Record<string, () => [number, number]> = { '本月': currentMonthRange }
+// 统计维度：分段控件（按模型 / 按上游 / 按密钥）
+const groupOptions = [
+  { value: 'model', label: '按模型' },
+  { value: 'upstream', label: '按上游' },
+  { value: 'key', label: '按密钥' },
+]
+
+// 任意请求在途 → 刷新按钮转圈与表格 loading 指示共用一个状态
+const pending = ref(0)
+const loading = computed(() => pending.value > 0)
+function track<T>(p: Promise<T>): Promise<T> {
+  pending.value++
+  return p.finally(() => {
+    pending.value--
+  })
+}
 
 const totals = computed(() =>
   summaries.value.reduce(
@@ -57,7 +75,7 @@ const modelOptions = ref<{ label: string; value: string }[]>([])
 
 async function loadRecords() {
   try {
-    const r = await fetchRecords(page.value, pageSize, modelFilter.value ?? undefined)
+    const r = await track(fetchRecords(page.value, pageSize, modelFilter.value ?? undefined))
     records.value = r.data
     total.value = r.total
   } catch (e) {
@@ -75,17 +93,31 @@ function onModelFilterChange(v: string | null) {
 async function load() {
   try {
     const { from, to } = rangeParams()
-    summaries.value = await fetchSummary(groupBy.value, from, to)
+    summaries.value = await track(fetchSummary(groupBy.value, from, to))
   } catch (e) {
     message.error('加载用量数据失败：' + errText(e))
   }
   await loadRecords()
 }
 
+// 切换统计维度：汇总表与「构成 / 分布」图跟着换口径
+function setGroupBy(value: string) {
+  if (groupBy.value === value) return
+  groupBy.value = value
+  load()
+}
+
+// 切换时间范围：汇总、构成图与趋势图各自按自己的口径重取
+function onRangeChange() {
+  load()
+  loadRangeExtras()
+  selectRangeAsTrend()
+}
+
 // 模型筛选项单独加载：失败时下拉框少一些选项，明细列表本身不受影响
 async function loadModels() {
   try {
-    modelOptions.value = (await fetchUsageModels()).map((m) => ({ label: m, value: m }))
+    modelOptions.value = (await track(fetchUsageModels())).map((m) => ({ label: m, value: m }))
   } catch (e) {
     message.error('加载用量数据失败：' + errText(e))
   }
@@ -93,10 +125,17 @@ async function loadModels() {
 
 async function loadDaily(from?: string, to?: string, days?: number) {
   try {
-    daily.value = await fetchDaily(days ?? trendDays.value, from, to)
+    daily.value = await track(fetchDaily(days ?? trendDays.value, from, to))
   } catch (e) {
     message.error('加载用量数据失败：' + errText(e))
   }
+}
+
+// 趋势图的窗口档位（独立于汇总的时间范围）
+function setTrendDays(days: number) {
+  if (trendDays.value === days) return
+  trendDays.value = days
+  loadDaily()
 }
 
 // 选中日期范围（不超过窗口上限）时，趋势图对齐该范围；清除则回到近 N 天
@@ -116,25 +155,39 @@ function selectRangeAsTrend() {
 const trendLabels = computed(() => daily.value.map((d) => bucketLabel(d.day)))
 const showPrompt = ref(true)
 const showCompletion = ref(true)
-// 输入/输出系列色跟品牌变量走（随界面主题换肤）；下方 PALETTE 是数据可视化固定色板
+// 系列色走图表令牌：输入/输出取 --chart-1 / --chart-2
 const tokenSeries = computed(() => {
   const out = []
-  if (showPrompt.value) out.push({ name: '输入 Token', color: 'var(--brand)', values: daily.value.map((d) => d.prompt_tokens) })
-  if (showCompletion.value) out.push({ name: '输出 Token', color: 'var(--brand-2)', values: daily.value.map((d) => d.completion_tokens) })
+  if (showPrompt.value) out.push({ name: '输入 Token', color: 'var(--chart-1)', values: daily.value.map((d) => d.prompt_tokens) })
+  if (showCompletion.value) out.push({ name: '输出 Token', color: 'var(--chart-2)', values: daily.value.map((d) => d.completion_tokens) })
   return out
 })
+// 图例：与上面同源，点一下切换对应系列的显示
+const trendLegend = computed(() => [
+  { key: 'prompt', label: '输入', color: 'var(--chart-1)', on: showPrompt.value },
+  { key: 'completion', label: '输出', color: 'var(--chart-2)', on: showCompletion.value },
+])
+function toggleTrend(key: string) {
+  if (key === 'prompt') showPrompt.value = !showPrompt.value
+  else showCompletion.value = !showCompletion.value
+}
+// 请求量与成功率：成功/失败用语义色，成功率线用警告色
 const reqSeries = computed(() => [
-  { name: '成功', color: '#34d399', values: daily.value.map((d) => d.ok_count) },
-  { name: '失败', color: '#fb7185', values: daily.value.map((d) => d.error_count) },
+  { name: '成功', color: 'var(--ok)', values: daily.value.map((d) => d.ok_count) },
+  { name: '失败', color: 'var(--err)', values: daily.value.map((d) => d.error_count) },
 ])
 const rateLine = computed(() => ({
   name: '成功率',
-  color: '#fbbf24',
+  color: 'var(--warn)',
   values: daily.value.map((d) => (d.request_count > 0 ? (d.ok_count / d.request_count) * 100 : null)),
 }))
 
 /* ---- 分布图（跟随上方筛选维度与时间范围） ---- */
-const PALETTE = ['#5b8cff', '#22d3ee', '#a78bfa', '#fbbf24', '#fb7185', '#34d399', '#f472b6', '#94a3b8']
+// 分布色板按系列顺序取图表令牌，超过 8 个循环
+const PALETTE = [
+  'var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)',
+  'var(--chart-5)', 'var(--chart-6)', 'var(--chart-7)', 'var(--chart-8)',
+]
 const distTitle = computed(() => (groupBy.value === 'key' ? '密钥 Token 占比' : groupBy.value === 'upstream' ? '上游 Token 占比' : '模型 Token 占比'))
 const distSlices = computed(() => {
   const sorted = [...summaries.value].sort((a, b) => b.total_tokens - a.total_tokens)
@@ -148,17 +201,17 @@ const distSlices = computed(() => {
     color: PALETTE[i % PALETTE.length],
   }))
   if (rest.length) {
-    slices.push({ id: '__rest__', name: `其他 ${rest.length} 项`, value: rest.reduce((a, s) => a + s.total_tokens, 0), color: '#475569' })
+    slices.push({ id: '__rest__', name: `其他 ${rest.length} 项`, value: rest.reduce((a, s) => a + s.total_tokens, 0), color: 'var(--chart-8)' })
   }
   return slices
 })
 const compSlices = computed(() => {
   const uncached = Math.max(0, totals.value.prompt - cacheTokens.value.read)
   return [
-    { name: '输入（非缓存）', value: uncached, color: 'var(--brand)' },
-    { name: '输出', value: totals.value.completion, color: 'var(--brand-2)' },
-    { name: '缓存读取', value: cacheTokens.value.read, color: '#34d399' },
-    { name: '推理', value: reasoningTokens.value, color: '#a78bfa' },
+    { name: '输入（非缓存）', value: uncached, color: 'var(--chart-1)' },
+    { name: '输出', value: totals.value.completion, color: 'var(--chart-2)' },
+    { name: '缓存读取', value: cacheTokens.value.read, color: 'var(--ok)' },
+    { name: '推理', value: reasoningTokens.value, color: 'var(--chart-5)' },
   ].filter((s) => s.value > 0)
 })
 const cacheTokens = computed(() => {
@@ -167,8 +220,8 @@ const cacheTokens = computed(() => {
 })
 const reasoningTokens = computed(() => rangeExtras.value.reasoning)
 const statusSlices = computed(() => [
-  { name: '成功', value: totals.value.ok, color: '#34d399' },
-  { name: '失败', value: totals.value.error, color: '#fb7185' },
+  { name: '成功', value: totals.value.ok, color: 'var(--ok)' },
+  { name: '失败', value: totals.value.error, color: 'var(--err)' },
 ].filter((s) => s.value > 0))
 
 // 汇总接口不含缓存/推理 token，按当前范围从日聚合叠加得到
@@ -176,7 +229,7 @@ const rangeExtras = ref({ cache: { read: 0 }, reasoning: 0 })
 async function loadRangeExtras() {
   try {
     const { from, to } = rangeParams()
-    const all = await fetchDaily(90, from, to)
+    const all = await track(fetchDaily(90, from, to))
     rangeExtras.value = {
       cache: { read: all.reduce((a, d) => a + d.cache_read_tokens, 0) },
       reasoning: all.reduce((a, d) => a + d.reasoning_tokens, 0),
@@ -197,27 +250,31 @@ const summaryColumns = computed<DataTableColumns<UsageSummary>>(() => [
   {
     title: groupBy.value === 'key' ? '密钥' : groupBy.value === 'upstream' ? '上游' : '模型',
     key: 'group_key',
+    minWidth: 160,
+    ellipsis: { tooltip: true },
     // 按密钥汇总时附上 #id：同名 key（软删后重建）的多行靠它区分
-    render: (row) => h('span', { class: 'mono', style: 'font-size: 12.5px; font-weight: 600; color: var(--text)' }, [
+    render: (row) => h('span', { class: 'mono', style: 'font-size: var(--t-sm); font-weight: 600; color: var(--text-1)' }, [
       row.group_key,
       row.ext_key_id != null ? h('span', { style: 'color: var(--text-4); font-weight: 400' }, ` #${row.ext_key_id}`) : null,
     ]),
   },
-  { title: '请求数', key: 'request_count', render: (row) => h('span', { class: 'mono' }, formatInt(row.request_count)) },
-  { title: '总 Token', key: 'total_tokens', render: (row) => h('span', { class: 'mono', style: 'color: var(--brand-hover); font-weight: 600' }, formatInt(row.total_tokens)) },
-  { title: '输入 Token', key: 'prompt_tokens', render: (row) => h('span', { class: 'mono' }, formatInt(row.prompt_tokens)) },
-  { title: '输出 Token', key: 'completion_tokens', render: (row) => h('span', { class: 'mono' }, formatInt(row.completion_tokens)) },
-  { title: '成功', key: 'ok_count', render: (row) => h('span', { class: 'mono', style: 'color: #34d399' }, formatInt(row.ok_count)) },
-  { title: '失败', key: 'error_count', render: (row) => h('span', { class: 'mono', style: row.error_count > 0 ? 'color: #fb7185' : '' }, formatInt(row.error_count)) },
+  { title: '请求数', key: 'request_count', width: 90, render: (row) => h('span', { class: 'mono' }, formatInt(row.request_count)) },
+  { title: '总 Token', key: 'total_tokens', width: 110, render: (row) => h('span', { class: 'mono', style: 'color: var(--accent-text); font-weight: 600' }, formatInt(row.total_tokens)) },
+  { title: '输入 Token', key: 'prompt_tokens', width: 100, render: (row) => h('span', { class: 'mono' }, formatInt(row.prompt_tokens)) },
+  { title: '输出 Token', key: 'completion_tokens', width: 100, render: (row) => h('span', { class: 'mono' }, formatInt(row.completion_tokens)) },
+  { title: '成功', key: 'ok_count', width: 80, render: (row) => h('span', { class: 'mono', style: 'color: var(--ok)' }, formatInt(row.ok_count)) },
+  { title: '失败', key: 'error_count', width: 80, render: (row) => h('span', { class: 'mono', style: row.error_count > 0 ? 'color: var(--err)' : 'color: var(--text-4)' }, formatInt(row.error_count)) },
   {
     title: '成功率',
     key: 'rate',
+    width: 90,
     render: (row) => h('span', { class: 'mono' }, formatPercent(row.ok_count, row.request_count)),
   },
   {
     title: '平均 Token/s',
     key: 'avg_tokens_per_sec',
-    render: (row) => h('span', { class: 'mono', style: row.avg_tokens_per_sec > 0 ? 'color: var(--brand-hover)' : '' }, row.avg_tokens_per_sec > 0 ? row.avg_tokens_per_sec.toFixed(1) : '—'),
+    width: 120,
+    render: (row) => h('span', { class: 'mono', style: row.avg_tokens_per_sec > 0 ? 'color: var(--accent-text)' : 'color: var(--text-4)' }, row.avg_tokens_per_sec > 0 ? row.avg_tokens_per_sec.toFixed(1) : '—'),
   },
 ])
 
@@ -232,25 +289,25 @@ function renderFailureDetails(row: UsageRecord) {
     // 浮层 teleport 到 body，样式直接挂在内容上，避免 scoped 样式失效。
     style: 'max-width: min(520px, calc(100vw - 32px)); max-height: min(360px, calc(100vh - 32px)); overflow-y: auto; overflow-x: hidden; overscroll-behavior: contain; color: var(--text-2); line-height: 1.6',
   }, [
-    hasCode ? h('div', { class: 'usage-error-code', style: 'margin-bottom: 6px; font-weight: 600; color: var(--text)' }, `状态码：${errorCode}`) : null,
+    hasCode ? h('div', { class: 'usage-error-code', style: 'margin-bottom: 6px; font-weight: 600; color: var(--text-1)' }, `状态码：${errorCode}`) : null,
     hasBody ? h('div', { class: 'usage-error-body', style: 'white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word' }, errorBody) : null,
     !hasCode && !hasBody ? h('span', { style: 'color: var(--text-3)' }, '暂无失败详情') : null,
   ])
 }
 
 const recordColumns: DataTableColumns<UsageRecord> = [
-  { title: '时间', key: 'created_at', width: 165, render: (row) => h('span', { class: 'mono', style: 'font-size: 12.5px' }, formatTime(row.created_at)) },
+  { title: '时间', key: 'created_at', width: 165, render: (row) => h('span', { class: 'mono', style: 'font-size: var(--t-sm)' }, formatTime(row.created_at)) },
   { title: '上游', key: 'upstream_name', width: 130, ellipsis: { tooltip: true } },
   // 模型列给最小宽度吸收剩余空间；其余列定宽，配合表格 scroll-x，
   // 窄屏横向滚动而不是把模型名压成 "d..." 之类的省略
-  { title: '模型', key: 'model', minWidth: 180, ellipsis: { tooltip: true }, render: (row) => h('span', { class: 'mono', style: 'font-size: 12.5px' }, row.model) },
+  { title: '模型', key: 'model', minWidth: 180, ellipsis: { tooltip: true }, render: (row) => h('span', { class: 'mono', style: 'font-size: var(--t-sm)' }, row.model) },
   { title: '入格式', key: 'in_format', width: 96, render: (row) => h(NTag, { size: 'small', bordered: false }, { default: () => row.in_format }) },
   { title: '出格式', key: 'up_format', width: 96, render: (row) => h(NTag, { size: 'small', bordered: false, type: 'info' }, { default: () => row.up_format }) },
   { title: '总 Token', key: 'total_tokens', width: 90, render: (row) => h('span', { class: 'mono', style: 'font-weight: 600' }, formatInt(row.total_tokens)) },
   { title: '输入', key: 'prompt_tokens', width: 80, render: (row) => h('span', { class: 'mono' }, formatInt(row.prompt_tokens)) },
   { title: '输出', key: 'completion_tokens', width: 80, render: (row) => h('span', { class: 'mono' }, formatInt(row.completion_tokens)) },
-  { title: '缓存命中', key: 'cache_read_tokens', width: 90, render: (row) => h('span', { class: 'mono', style: row.cache_read_tokens > 0 ? 'color: #34d399' : '' }, formatInt(row.cache_read_tokens)) },
-  { title: 'Token/s', key: 'speed', width: 90, render: (row) => h('span', { class: 'mono', style: row.duration_ms > 0 && row.completion_tokens > 0 ? 'color: var(--brand-hover); font-weight: 600' : '' }, formatSpeed(row.completion_tokens, row.duration_ms)) },
+  { title: '缓存命中', key: 'cache_read_tokens', width: 90, render: (row) => h('span', { class: 'mono', style: row.cache_read_tokens > 0 ? 'color: var(--ok)' : 'color: var(--text-4)' }, formatInt(row.cache_read_tokens)) },
+  { title: 'Token/s', key: 'speed', width: 90, render: (row) => h('span', { class: 'mono', style: row.duration_ms > 0 && row.completion_tokens > 0 ? 'color: var(--accent-text); font-weight: 600' : 'color: var(--text-4)' }, formatSpeed(row.completion_tokens, row.duration_ms)) },
   {
     title: '状态',
     key: 'status',
@@ -271,53 +328,48 @@ onMounted(loadAll)
 
 <template>
   <div>
-    <header class="page-header">
-      <div>
-        <h1>用量统计</h1>
-        <p>按模型 / 上游 / 密钥查看请求量与 Token 消耗</p>
-      </div>
-      <div class="page-header-side">
-        <n-button quaternary circle @click="loadAll">
+    <PageHeader title="用量统计" description="按模型 / 上游 / 密钥查看请求量与 Token 消耗">
+      <template #actions>
+        <n-button quaternary circle :loading="loading" aria-label="刷新" title="刷新" @click="loadAll">
           <template #icon><AppIcon name="refresh" :size="16" /></template>
         </n-button>
-      </div>
-    </header>
+      </template>
+    </PageHeader>
 
     <div class="stat-grid">
-      <StatCard label="总请求数" :value="formatCompact(totals.requests)" icon="chart" accent="blue" />
-      <StatCard label="总 Token" :value="formatCompact(totals.tokens)" :sub="`输入 ${formatCompact(totals.prompt)} · 输出 ${formatCompact(totals.completion)}`" icon="bolt" accent="cyan" />
-      <StatCard label="成功率" :value="formatPercent(totals.ok, totals.requests)" :sub="`成功 ${formatInt(totals.ok)} 次`" icon="check" accent="green" />
-      <StatCard label="失败请求" :value="formatInt(totals.error)" sub="按当前筛选范围统计" icon="alert" :accent="totals.error > 0 ? 'amber' : 'violet'" />
+      <StatCard label="总请求数" :value="formatCompact(totals.requests)" icon="chart" />
+      <StatCard label="总 Token" :value="formatCompact(totals.tokens)" :sub="`输入 ${formatCompact(totals.prompt)} · 输出 ${formatCompact(totals.completion)}`" icon="bolt" />
+      <StatCard label="成功率" :value="formatPercent(totals.ok, totals.requests)" :sub="`成功 ${formatInt(totals.ok)} 次`" icon="check" />
+      <StatCard label="失败请求" :value="formatInt(totals.error)" sub="按当前筛选范围统计" icon="alert" />
     </div>
 
     <div class="chart-grid">
       <n-card class="panel chart-card">
-        <template #header>
-          <div class="chart-head">
-            <span>Token 趋势</span>
-            <div class="legend-toggle">
-              <button
-                v-for="t in [
-                  { key: 'prompt', name: '输入', color: 'var(--brand)', on: showPrompt },
-                  { key: 'completion', name: '输出', color: 'var(--brand-2)', on: showCompletion },
-                ]"
-                :key="t.key"
-                class="legend-chip"
-                :class="{ off: !t.on }"
-                @click="t.key === 'prompt' ? (showPrompt = !showPrompt) : (showCompletion = !showCompletion)"
-              >
-                <span class="legend-dot" :style="{ background: t.color }"></span>{{ t.name }}
-              </button>
-            </div>
+        <template #header>Token 趋势</template>
+        <template #header-extra>
+          <div class="seg">
+            <button
+              v-for="d in [7, 14, 30]"
+              :key="d"
+              type="button"
+              :class="{ on: trendDays === d }"
+              @click="setTrendDays(d)"
+            >
+              {{ d }} 天
+            </button>
           </div>
         </template>
-        <template #header-extra>
-          <n-radio-group v-model:value="trendDays" size="small" @update:value="() => loadDaily()">
-            <n-radio-button :value="7">7 天</n-radio-button>
-            <n-radio-button :value="14">14 天</n-radio-button>
-            <n-radio-button :value="30">30 天</n-radio-button>
-          </n-radio-group>
-        </template>
+        <div class="seg legend">
+          <button
+            v-for="t in trendLegend"
+            :key="t.key"
+            type="button"
+            :class="{ on: t.on }"
+            @click="toggleTrend(t.key)"
+          >
+            <span class="legend-dot" :style="{ background: t.color, opacity: t.on ? 1 : 0.35 }"></span>{{ t.label }}
+          </button>
+        </div>
         <BarChart
           v-if="tokenSeries.length"
           :labels="trendLabels"
@@ -325,7 +377,8 @@ onMounted(loadAll)
           mode="stacked"
           :format-value="formatCompact"
         />
-        <div v-else class="empty-hint">已隐藏全部系列，点击上方图例恢复</div>
+        <EmptyState v-else-if="daily.length" title="已隐藏全部系列" hint="点击上方图例恢复" />
+        <EmptyState v-else title="当前范围暂无数据" hint="换个时间范围再看看" />
       </n-card>
 
       <n-card title="请求量与成功率" class="panel chart-card">
@@ -352,7 +405,7 @@ onMounted(loadAll)
             </li>
           </ul>
         </div>
-        <div v-else class="empty-hint">当前范围暂无数据</div>
+        <EmptyState v-else title="当前范围暂无数据" hint="换个时间范围或统计维度再看看" />
       </n-card>
 
       <n-card title="Token 构成" class="panel chart-card">
@@ -366,7 +419,7 @@ onMounted(loadAll)
             </li>
           </ul>
         </div>
-        <div v-else class="empty-hint">当前范围暂无数据</div>
+        <EmptyState v-else title="当前范围暂无数据" hint="换个时间范围再看看" />
       </n-card>
 
       <n-card title="请求结果" class="panel chart-card">
@@ -386,68 +439,103 @@ onMounted(loadAll)
             </li>
           </ul>
         </div>
-        <div v-else class="empty-hint">当前范围暂无数据</div>
+        <EmptyState v-else title="当前范围暂无请求" hint="换个时间范围再看看" />
       </n-card>
     </div>
 
-    <n-card title="用量汇总" class="panel">
-      <template #header-extra>
-        <div style="display: flex; align-items: center; gap: 12px">
-          <n-date-picker
-            v-model:value="range"
-            type="daterange"
-            size="small"
-            clearable
-            :is-date-disabled="(ts: number) => ts > Date.now()"
-            :shortcuts="rangeShortcuts"
-            style="width: 250px"
-            @update:value="load(); loadRangeExtras(); selectRangeAsTrend()"
-          />
-          <n-radio-group v-model:value="groupBy" size="small" @update:value="load">
-            <n-radio-button value="model">按模型</n-radio-button>
-            <n-radio-button value="upstream">按上游</n-radio-button>
-            <n-radio-button value="key">按密钥</n-radio-button>
-          </n-radio-group>
-        </div>
-      </template>
-      <n-data-table :bordered="false" :columns="summaryColumns" :data="summaries" />
-    </n-card>
+    <div class="card-stack">
+      <n-card title="用量汇总" class="panel">
+        <template #header-extra>
+          <div class="toolbar card-toolbar">
+            <div class="seg">
+              <button
+                v-for="opt in groupOptions"
+                :key="opt.value"
+                type="button"
+                :class="{ on: groupBy === opt.value }"
+                @click="setGroupBy(opt.value)"
+              >
+                {{ opt.label }}
+              </button>
+            </div>
+            <n-date-picker
+              v-model:value="range"
+              class="range-picker"
+              type="daterange"
+              size="small"
+              clearable
+              :is-date-disabled="(ts: number) => ts > Date.now()"
+              :shortcuts="rangeShortcuts"
+              @update:value="onRangeChange"
+            />
+          </div>
+        </template>
+        <n-data-table
+          :bordered="false"
+          :columns="summaryColumns"
+          :data="summaries"
+          :loading="loading"
+          :scroll-x="930"
+        >
+          <template #empty>
+            <EmptyState title="当前范围暂无汇总数据" hint="换个时间范围或统计维度再看看" />
+          </template>
+        </n-data-table>
+      </n-card>
 
-    <n-card title="请求明细" class="panel">
-      <template #header-extra>
-        <div class="records-toolbar">
-          <n-select
-            class="model-filter"
-            :value="modelFilter"
-            size="small"
-            clearable
-            filterable
-            placeholder="按模型筛选"
-            :options="modelOptions"
-            :consistent-menu-width="false"
-            @update:value="(v: string | null) => onModelFilterChange(v)"
-          />
-          <span class="toolbar-label">共 {{ formatInt(total) }} 条</span>
-        </div>
-      </template>
-      <n-data-table
-        :bordered="false"
-        :columns="recordColumns"
-        :data="records"
-        :scroll-x="1210"
-        remote
-        :pagination="{ page: page, pageSize, itemCount: total, onChange: (p: number) => { page = p; loadRecords() } }"
-      />
-    </n-card>
+      <n-card title="请求明细" class="panel">
+        <template #header-extra>
+          <div class="toolbar card-toolbar">
+            <n-select
+              class="model-filter"
+              :value="modelFilter"
+              size="small"
+              clearable
+              filterable
+              placeholder="按模型筛选"
+              :options="modelOptions"
+              :consistent-menu-width="false"
+              @update:value="(v: string | null) => onModelFilterChange(v)"
+            />
+            <span class="toolbar-label">共 {{ formatInt(total) }} 条</span>
+          </div>
+        </template>
+        <n-data-table
+          :bordered="false"
+          :columns="recordColumns"
+          :data="records"
+          :loading="loading"
+          :scroll-x="1210"
+          remote
+          :pagination="{ page: page, pageSize, itemCount: total, onChange: (p: number) => { page = p; loadRecords() } }"
+        >
+          <template #empty>
+            <EmptyState title="暂无请求记录" hint="换个模型筛选条件再看看" />
+          </template>
+        </n-data-table>
+      </n-card>
+    </div>
   </div>
 </template>
 
 <style scoped>
+/* 页头与栅格在窄屏换行 */
+.page-header {
+  flex-wrap: wrap;
+}
+:deep(.n-card-header) {
+  flex-wrap: wrap;
+  row-gap: var(--s2);
+}
+/* 卡片头部里的筛选条用共享 .toolbar，卡片内不需要它的下边距 */
+.card-toolbar {
+  margin-bottom: 0;
+}
 .chart-grid {
-  margin-top: 20px;
+  margin-top: var(--s5);
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
-  gap: 20px;
+  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+  gap: var(--s3);
   align-items: stretch;
 }
 .chart-grid-3 {
@@ -457,51 +545,24 @@ onMounted(loadAll)
 .chart-grid > .panel {
   margin-top: 0;
 }
-/* 用量汇总面板跟在栅格容器后面，吃不到 .panel + .panel 的间距，这里补齐 */
-.chart-grid + .panel {
-  margin-top: 20px;
+/* 汇总 / 明细两卡跟在栅格后面：间距由这一层统一给 */
+.card-stack {
+  margin-top: var(--s5);
 }
-@media (max-width: 1100px) {
-  .chart-grid,
-  .chart-grid-3 {
-    grid-template-columns: 1fr;
-  }
-}
-.chart-head {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-.legend-toggle {
-  display: inline-flex;
-  gap: 6px;
-}
-.legend-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 2px 8px;
-  border-radius: 999px;
-  border: 1px solid var(--border-soft);
-  background: transparent;
-  color: var(--text-3);
-  font-size: 11.5px;
-  cursor: pointer;
-  transition: opacity 0.15s ease;
-}
-.legend-chip.off {
-  opacity: 0.35;
+/* 图例：复用共享的 .seg 分段控件 */
+.legend {
+  margin-bottom: var(--s3);
 }
 .legend-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 2px;
+  width: 8px;
+  height: 8px;
   flex: none;
+  border-radius: 2px;
 }
 .donut-row {
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: var(--s4);
   min-height: 180px;
 }
 .donut-legend {
@@ -512,13 +573,13 @@ onMounted(loadAll)
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 7px;
+  gap: var(--s2);
 }
 .donut-legend li {
   display: flex;
   align-items: center;
-  gap: 7px;
-  font-size: 12px;
+  gap: var(--s2);
+  font-size: var(--t-sm);
 }
 .legend-name {
   color: var(--text-3);
@@ -533,19 +594,26 @@ onMounted(loadAll)
   font-weight: 600;
   flex: none;
 }
-.empty-hint {
-  padding: 36px 0;
-  text-align: center;
-  color: var(--text-4);
-  font-size: 13px;
-}
-/* 请求明细头部：模型筛选 + 条数 */
-.records-toolbar {
-  display: flex;
-  align-items: center;
-  gap: 12px;
+/* 筛选控件：容器换行，控件给最小宽度，窄屏时整行落到下一行 */
+.range-picker {
+  min-width: 240px;
+  max-width: 100%;
 }
 .model-filter {
-  width: 190px;
+  min-width: 160px;
+  max-width: 100%;
+}
+@media (max-width: 1100px) {
+  .chart-grid,
+  .chart-grid-3 {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 760px) {
+  .donut-row {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--s3);
+  }
 }
 </style>

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { NDrawer, NDrawerContent, NButton, NSelect, NAlert, NTag, useMessage } from 'naive-ui'
+import { computed, ref, watch, onMounted, onUnmounted } from 'vue'
+import { NDrawer, NDrawerContent, NButton, NSelect, NAlert, useMessage } from 'naive-ui'
 import AppIcon from '@/components/AppIcon.vue'
 import ClaudeCodeExportDialog from '@/components/ClaudeCodeExportDialog.vue'
 import { useClipboard } from '@/composables/useClipboard'
@@ -12,7 +12,7 @@ import { buildDshYaml } from '@/utils/dshConfig'
 import { errText } from '@/utils/errText'
 import type { ExtKey } from '@/api/keys'
 
-// Agent 接入配置文档抽屉：Keys 两套皮肤共用一份（UsageDocDrawer 的姊妹组件）。
+// Agent 接入配置文档抽屉：密钥页与 UsageDocDrawer 共用一份。
 // 把目前已接入的客户端 agent（opencode / Oh My Pi / Pi / dsh / Claude Code）
 // 的配置方法集中成文档：每个 agent 给出配置文件位置与粘贴步骤，并按上方选中
 // 的密钥生成配置预览与一键复制（受限密钥只生成白名单内的模型）；Claude Code
@@ -25,6 +25,17 @@ const message = useMessage()
 
 const origin = computed(() => window.location.origin)
 const baseV1 = computed(() => `${origin.value}/v1`)
+
+// 抽屉宽度：窄视口按视口钳制，不写死 720
+const viewportWidth = ref(typeof window === 'undefined' ? 1280 : window.innerWidth)
+const drawerWidth = computed(() => Math.min(720, Math.max(320, viewportWidth.value - 32)))
+
+function onResize() {
+  viewportWidth.value = window.innerWidth
+}
+
+onMounted(() => window.addEventListener('resize', onResize))
+onUnmounted(() => window.removeEventListener('resize', onResize))
 
 // —— 选中密钥：keys 变化（加载/删除）后始终保持一个有效选择，默认第一把 ——
 const selectedKeyId = ref<number | null>(null)
@@ -121,7 +132,7 @@ function openCcExport() {
 </script>
 
 <template>
-  <n-drawer :show="show" @update:show="(v: boolean) => emit('update:show', v)" :width="720" placement="right">
+  <n-drawer :show="show" @update:show="(v: boolean) => emit('update:show', v)" :width="drawerWidth" placement="right">
     <n-drawer-content title="Agent 接入配置" closable>
       <div class="doc">
         <section class="doc-section">
@@ -135,13 +146,13 @@ function openCcExport() {
             还没有密钥：请先在「新增密钥」创建一把，再来看各 agent 的配置方法。
           </n-alert>
           <div v-if="selectedKey" class="sel-key">
-            <code class="mono key-chip">{{ selectedKey.key }}</code>
-            <n-button size="tiny" quaternary @click="copyText(selectedKey.key, $event)">
-              <template #icon><AppIcon name="copy" :size="12" /></template>
+            <code class="mono chip">{{ selectedKey.key }}</code>
+            <n-button size="small" quaternary aria-label="复制密钥" title="复制密钥" @click="copyText(selectedKey.key, $event)">
+              <template #icon><AppIcon name="copy" :size="13" /></template>
             </n-button>
-            <n-tag v-if="selectedKey.allowed_models?.length" size="small" type="warning" :bordered="false">
-              已限制 {{ selectedKey.allowed_models.length }} 个模型
-            </n-tag>
+            <span v-if="selectedKey.allowed_models?.length" class="status">
+              <i class="status-dot warn"></i>已限制 {{ selectedKey.allowed_models.length }} 个模型
+            </span>
           </div>
         </section>
 
@@ -155,8 +166,8 @@ function openCcExport() {
           <div class="code-block">
             <div class="code-head">
               <span>opencode.json · provider 段</span>
-              <n-button size="tiny" quaternary @click="copyAgentConfig('opencode', $event)">
-                <template #icon><AppIcon name="copy" :size="12" /></template>
+              <n-button size="small" secondary @click="copyAgentConfig('opencode', $event)">
+                <template #icon><AppIcon name="copy" :size="13" /></template>
                 复制 opencode 配置
               </n-button>
             </div>
@@ -174,9 +185,9 @@ function openCcExport() {
           <div class="code-block">
             <div class="code-head">
               <span>models.yml · providers 段</span>
-              <n-button size="tiny" quaternary @click="copyAgentConfig('omp', $event)">
-                <template #icon><AppIcon name="copy" :size="12" /></template>
-                复制 OMP 配置
+              <n-button size="small" secondary @click="copyAgentConfig('omp', $event)">
+                <template #icon><AppIcon name="copy" :size="13" /></template>
+                复制 omp 配置
               </n-button>
             </div>
             <pre class="code-body"><code>{{ previewOf('omp') }}</code></pre>
@@ -193,9 +204,9 @@ function openCcExport() {
           <div class="code-block">
             <div class="code-head">
               <span>models.json · providers 段</span>
-              <n-button size="tiny" quaternary @click="copyAgentConfig('pi', $event)">
-                <template #icon><AppIcon name="copy" :size="12" /></template>
-                复制 Pi 配置
+              <n-button size="small" secondary @click="copyAgentConfig('pi', $event)">
+                <template #icon><AppIcon name="copy" :size="13" /></template>
+                复制 pi 配置
               </n-button>
             </div>
             <pre class="code-body"><code>{{ previewOf('pi') }}</code></pre>
@@ -212,8 +223,8 @@ function openCcExport() {
           <div class="code-block">
             <div class="code-head">
               <span>settings.yaml + .credentials.yaml</span>
-              <n-button size="tiny" quaternary @click="copyAgentConfig('dsh', $event)">
-                <template #icon><AppIcon name="copy" :size="12" /></template>
+              <n-button size="small" secondary @click="copyAgentConfig('dsh', $event)">
+                <template #icon><AppIcon name="copy" :size="13" /></template>
                 复制 dsh 配置
               </n-button>
             </div>
@@ -231,15 +242,15 @@ function openCcExport() {
           <div class="code-block">
             <div class="code-head">
               <span>shell 环境变量 · 最小段</span>
-              <n-button size="tiny" quaternary @click="copyText(ccQuick, $event)">
-                <template #icon><AppIcon name="copy" :size="12" /></template>
+              <n-button size="small" secondary @click="copyText(ccQuick, $event)">
+                <template #icon><AppIcon name="copy" :size="13" /></template>
                 复制最小环境变量段
               </n-button>
             </div>
             <pre class="code-body"><code>{{ ccQuick }}</code></pre>
           </div>
           <div class="cc-actions">
-            <n-button size="small" type="primary" secondary @click="openCcExport">
+            <n-button size="small" secondary @click="openCcExport">
               <template #icon><AppIcon name="key" :size="13" /></template>
               打开完整导出（模型槽位映射）
             </n-button>
@@ -264,79 +275,65 @@ function openCcExport() {
 .doc {
   display: flex;
   flex-direction: column;
-  gap: 22px;
-  padding-bottom: 8px;
+  gap: var(--s5);
+  padding-bottom: var(--s2);
 }
 .doc-section h3 {
-  margin: 0 0 10px;
-  font-size: 14px;
+  margin: 0 0 var(--s2);
+  font-size: var(--t-md);
   font-weight: 600;
-  color: var(--text);
+  color: var(--text-1);
 }
 .doc-section ul {
   margin: 0;
-  padding-left: 18px;
+  padding-left: var(--s4);
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  font-size: 13px;
+  gap: var(--s1);
+  font-size: var(--t-base);
   color: var(--text-2);
   line-height: 1.7;
 }
 .doc-note {
   margin: 0;
-  font-size: 13px;
+  font-size: var(--t-base);
   color: var(--text-3);
   line-height: 1.7;
-}
-.chip {
-  padding: 1px 6px;
-  border-radius: 5px;
-  background: rgba(148, 163, 184, 0.12);
-  color: var(--text-2);
-  font-size: 12px;
 }
 .sel-key {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-top: 10px;
-}
-.key-chip {
-  padding: 3px 8px;
-  border-radius: 6px;
-  background: rgba(148, 163, 184, 0.1);
-  border: 1px solid var(--border-soft);
-  font-size: 12px;
-  color: var(--text-2);
+  gap: var(--s2);
+  margin-top: var(--s2);
 }
 .code-block {
-  margin-top: 10px;
-  border: 1px solid var(--border-soft);
-  border-radius: 8px;
+  margin-top: var(--s2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
   overflow: hidden;
 }
 .code-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 4px 8px 4px 12px;
-  font-size: 12px;
+  gap: var(--s2);
+  padding: var(--s1) var(--s2) var(--s1) var(--s3);
+  font-size: var(--t-sm);
   color: var(--text-3);
-  background: rgba(148, 163, 184, 0.08);
-  border-bottom: 1px solid var(--border-soft);
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border);
 }
 .code-body {
   margin: 0;
-  padding: 12px;
+  padding: var(--s3);
   max-height: 300px;
   overflow: auto;
-  font-size: 12.5px;
+  font-size: var(--t-sm);
   line-height: 1.6;
   color: var(--text-2);
   white-space: pre;
 }
 .cc-actions {
-  margin-top: 10px;
+  margin-top: var(--s2);
 }
 </style>

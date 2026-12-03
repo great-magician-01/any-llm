@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { NButton, NSpace, NInput, NInputNumber, NSwitch, NDatePicker, useMessage } from 'naive-ui'
-import { createUpstream, updateUpstream, deleteUpstream, fetchModels as fetchUpsModels, listModels, addModel, updateModel, deleteModel, testUpstream, testUpstreamConfig, DEFAULT_MODEL_CONTEXT_LENGTH, DEFAULT_MODEL_MAX_OUTPUT_LENGTH, type Upstream, type UpstreamModel } from '@/api/upstreams'
+import { NButton, NSpace, NInput, NInputNumber, NSwitch, NDatePicker, useMessage, useDialog } from 'naive-ui'
+import { createUpstream, updateUpstream, deleteUpstream, fetchModels as fetchUpsModels, listModels, addModel, updateModel, deleteModel, testUpstream, testUpstreamConfig, DEFAULT_MODEL_CONTEXT_LENGTH, DEFAULT_MODEL_MAX_OUTPUT_LENGTH, type Upstream, type UpstreamModel, type UpstreamStatusFilter } from '@/api/upstreams'
 import { listBalanceHistory, refreshBalance, refreshAllBalances, type BalanceSnapshot } from '@/api/balances'
 import { exportConfig, importConfig, type ConfigFile } from '@/api/config'
 import { configFileName, parseConfigFile, describeConfigFile, describeImportResult, downloadJSON } from '@/utils/configTransfer'
@@ -14,11 +14,49 @@ import { useUpstreamList } from '@/composables/useUpstreamList'
 import { CTX_PRESETS, useUpstreamColumns } from '@/composables/useUpstreamColumns'
 import { useContainerWidth, fitColumns, fitScrollX, UPSTREAM_FIT_COLUMNS } from '@/composables/useTableFit'
 import AppIcon from '@/components/AppIcon.vue'
+import PageHeader from '@/components/PageHeader.vue'
+import EmptyState from '@/components/EmptyState.vue'
 
 const message = useMessage()
 // 列表 + 启用状态过滤 + 余额快照：两套皮肤共用（含请求序号守卫与切档只重查
 // 列表），见 composables/useUpstreamList.ts
-const { upstreams, statusFilter, balancesByUpstream, load, setStatusFilter, toggleEnabled } = useUpstreamList()
+const { upstreams, statusFilter, balancesByUpstream, load, loadList, toggleEnabled } = useUpstreamList()
+
+// 列表加载态：数据表格默认没有加载反馈，挂上 :loading 让刷新可见
+const loading = ref(false)
+let inflight = 0
+async function withLoading<T>(fn: () => Promise<T>): Promise<T> {
+  inflight++
+  loading.value = true
+  try {
+    return await fn()
+  } finally {
+    inflight--
+    if (inflight <= 0) {
+      inflight = 0
+      loading.value = false
+    }
+  }
+}
+/** 重查列表 + 余额快照（表格进入加载态） */
+async function reload() {
+  await withLoading(load)
+}
+/**
+ * 切换启用状态档位：与 useUpstreamList.setStatusFilter 同序（先切档位再重查
+ * 列表，口径仍由后端过滤决定）；这里自己拿 loadList 的 promise，才能接上表格
+ * 的 loading 态。
+ */
+async function setFilter(v: UpstreamStatusFilter) {
+  statusFilter.value = v
+  await withLoading(loadList)
+}
+
+/**
+ * 破坏性操作的二次确认：用 naive 的 dialog.warning（警告色图标 + 警告色确认
+ * 按钮）；提供者在 App.vue 根部。
+ */
+const dialog = useDialog()
 // 表格随容器宽度连续自适应：列宽按比例收窄、操作列按钮自动换行，
 // scroll-x 永不超过容器宽，任何屏宽都不出横向滚动条（见 useTableFit）
 const tableBox = ref<HTMLElement | null>(null)
@@ -159,7 +197,7 @@ async function doImport() {
     if (payload.upstreams.some((u) => u.enabled === false) && statusFilter.value === 'enabled') {
       message.warning('导入包含已禁用的上游；当前只看「启用中」，切到「已禁用」或「全部」可见')
     }
-    await load()
+    await reload()
   } catch (e) {
     message.error('导入失败：' + errText(e))
   } finally {
@@ -194,7 +232,7 @@ async function save() {
     showForm.value = false
     editing.value = null
     resetForm()
-    await load()
+    await reload()
     if (!created) {
       message.success('已保存')
     } else if (!createdEnabled && statusFilter.value === 'enabled') {
@@ -219,18 +257,40 @@ function add() { editing.value = null; resetForm(); formTestResult.value = null;
 async function del(id: number) {
   try {
     await deleteUpstream(id)
-    await load()
+    await reload()
   } catch (e) {
     // 与 Keys/Aliases 的删除同款：失败必须提示，否则按钮看起来没反应
     message.error('删除失败：' + errText(e))
   }
+}
+
+/** 删除上游的二次确认（警告级对话框，确认后才真删） */
+function confirmDelete(u: Upstream) {
+  dialog.warning({
+    title: '删除上游',
+    content: `确定删除「${u.name}」？该操作不可撤销。`,
+    positiveText: '确认删除',
+    negativeText: '取消',
+    onPositiveClick: () => del(u.id as number),
+  })
+}
+
+/** 禁用上游的二次确认（配置保留，只是不再接请求） */
+function confirmDisable(u: Upstream) {
+  dialog.warning({
+    title: '禁用上游',
+    content: `确定禁用「${u.name}」？禁用后不再接收请求，配置会保留。`,
+    positiveText: '确认禁用',
+    negativeText: '取消',
+    onPositiveClick: () => toggleEnabled(u, false),
+  })
 }
 async function fetchM(id: number) {
   if (fetchingId.value !== null) return
   fetchingId.value = id
   try {
     await fetchUpsModels(id)
-    await load()
+    await reload()
     let loaded = true
     if (expandedRowKeys.value.includes(id)) loaded = await loadModels(id)
     if (loaded) message.success('已拉取并更新模型列表')
@@ -284,7 +344,7 @@ async function addM(id: number) {
   }
   newModelByUpstream.value[id] = ''
   await loadModels(id)
-  await load()
+  await reload()
 }
 function openModelEdit(upstreamId: number, m: UpstreamModel) {
   modelFormUpstreamId.value = upstreamId
@@ -308,7 +368,7 @@ async function delM(id: number, mid: number) {
   try {
     await deleteModel(id, mid)
     await loadModels(id)
-    await load()
+    await reload()
   } catch (e) {
     message.error('删除模型失败：' + errText(e))
   }
@@ -410,6 +470,7 @@ const { columns, historyColumns } = useUpstreamColumns({
   colW, modelsByUpstream, newModelByUpstream, modelOptsFor, balancesByUpstream,
   fetchingId, refreshingId, testingId,
   addM, fetchM, delM, openModelEdit, toggleEnabled, edit, del, testRow, refreshB, openHistory,
+  confirmDisable, confirmDelete,
 })
 
 // 打开页面时后台静默刷新所有受支持 upstream 的余额/额度，完成后更新对应行；
@@ -425,46 +486,49 @@ async function autoRefreshBalances() {
 }
 
 onMounted(() => {
-  load()
+  reload()
   autoRefreshBalances()
 })
 </script>
 
 <template>
   <div>
-    <header class="page-header">
-      <div>
-        <h1>上游管理</h1>
-        <p>配置上游 LLM 服务；一个上游可挂多种协议格式端点，入站格式命中时原生直通。点击行前箭头展开查看模型</p>
-      </div>
-      <div class="page-header-side">
-        <n-button quaternary circle @click="load">
+    <PageHeader title="上游管理" description="配置上游 LLM 服务；一个上游可挂多种协议格式端点，入站格式命中时原生直通。点击行前箭头展开查看模型">
+      <template #actions>
+        <n-button quaternary circle :loading="loading" aria-label="刷新" title="刷新" @click="reload">
           <template #icon><AppIcon name="refresh" :size="16" /></template>
         </n-button>
-      </div>
-    </header>
+      </template>
+    </PageHeader>
 
-    <n-card title="上游列表" class="panel">
-      <template #header-extra>
-        <n-space :size="8" align="center">
-          <n-radio-group :value="statusFilter" size="small" @update:value="setStatusFilter">
-            <n-radio-button value="enabled">启用中</n-radio-button>
-            <n-radio-button value="disabled">已禁用</n-radio-button>
-            <n-radio-button value="all">全部</n-radio-button>
-          </n-radio-group>
-          <n-button size="small" quaternary @click="chooseImportFile">
-            <template #icon><AppIcon name="upload" :size="14" /></template>
-            导入配置
-          </n-button>
-          <n-button size="small" quaternary @click="doExport">
-            <template #icon><AppIcon name="download" :size="14" /></template>
-            导出配置
-          </n-button>
-          <n-button type="primary" size="small" @click="add">
-            <template #icon><AppIcon name="plus" :size="14" /></template>
-            添加上游
-          </n-button>
-        </n-space>
+    <n-card class="panel" :bordered="false">
+      <template #header>
+        <!-- 工具条：左侧标题 + 数量 + 分段筛选，右侧导入/导出/添加 -->
+        <div class="toolbar bar">
+          <div class="bar-left">
+            <span class="bar-title">上游列表</span>
+            <span class="bar-count num">{{ upstreams.length }} 个</span>
+            <div class="seg" role="group" aria-label="按启用状态筛选">
+              <button :class="{ on: statusFilter === 'enabled' }" @click="setFilter('enabled')">启用中</button>
+              <button :class="{ on: statusFilter === 'disabled' }" @click="setFilter('disabled')">已禁用</button>
+              <button :class="{ on: statusFilter === 'all' }" @click="setFilter('all')">全部</button>
+            </div>
+          </div>
+          <div class="bar-right">
+            <n-button size="small" secondary @click="chooseImportFile">
+              <template #icon><AppIcon name="upload" :size="14" /></template>
+              导入配置
+            </n-button>
+            <n-button size="small" secondary @click="doExport">
+              <template #icon><AppIcon name="download" :size="14" /></template>
+              导出配置
+            </n-button>
+            <n-button type="primary" size="small" @click="add">
+              <template #icon><AppIcon name="plus" :size="14" /></template>
+              添加上游
+            </n-button>
+          </div>
+        </div>
       </template>
       <!-- tableBox 量出表格可用宽度，驱动各列自适应（见 useTableFit） -->
       <div ref="tableBox">
@@ -472,16 +536,21 @@ onMounted(() => {
           :bordered="false"
           :columns="columns"
           :data="upstreams"
+          :loading="loading"
           :scroll-x="scrollX"
           :row-key="(row: Upstream) => row.id"
           :expanded-row-keys="expandedRowKeys"
           @update:expanded-row-keys="onExpand"
-        />
+        >
+          <template #empty>
+            <EmptyState title="暂无上游" hint="点击「添加上游」接入第一个 LLM 服务" />
+          </template>
+        </n-data-table>
       </div>
     </n-card>
 
     <n-modal :show="showForm" @update:show="(show: boolean) => { if (!show) showForm = false }">
-      <n-card :title="editing ? '编辑上游' : '添加上游'" :bordered="false" style="width:560px">
+      <n-card :title="editing ? '编辑上游' : '添加上游'" :bordered="false" style="width: min(560px, calc(100vw - 32px))">
         <n-form label-placement="top">
           <n-form-item v-if="!editing" label="快捷配置">
             <div style="width: 100%">
@@ -493,7 +562,7 @@ onMounted(() => {
                 placeholder="自定义（手动填写下方字段）"
                 @update:value="onPresetSelect"
               />
-              <div v-if="activePreset" style="margin-top: 6px; font-size: 12px; line-height: 1.6; color: var(--text-3)">
+              <div v-if="activePreset" class="hint">
                 <span class="mono">{{ activePreset.baseUrl }}</span><span v-if="activePreset.hint">，{{ activePreset.hint }}</span>
               </div>
             </div>
@@ -504,7 +573,7 @@ onMounted(() => {
             <n-radio-group v-model:value="form.tag">
               <n-radio v-for="o in UPSTREAM_TAG_OPTIONS" :key="o.value" :value="o.value">{{ o.label }}</n-radio>
             </n-radio-group>
-            <div style="margin-top: 6px; font-size: 12px; line-height: 1.6; color: var(--text-3)">
+            <div class="hint">
               官方 = 厂商源站，中转 = 第三方转发。仅用于区分与展示，不影响路由与转发。
             </div>
           </n-form-item>
@@ -525,7 +594,7 @@ onMounted(() => {
           </n-form-item>
           <n-form-item label="附加格式端点（可选）">
             <div style="width: 100%">
-              <div v-for="(ep, i) in form.extra_endpoints ?? []" :key="i" style="display: flex; gap: 8px; margin-bottom: 8px; align-items: center">
+              <div v-for="(ep, i) in form.extra_endpoints ?? []" :key="i" class="endpoint-row">
                 <n-select
                   v-model:value="ep.format"
                   :options="[
@@ -533,16 +602,16 @@ onMounted(() => {
                     { label: 'Anthropic', value: 'anthropic' },
                     { label: 'Responses', value: 'responses' },
                   ]"
-                  style="width: 140px"
+                  style="flex: 0 0 120px; min-width: 96px"
                 />
-                <n-input v-model:value="ep.base_url" placeholder="该格式端点的 Base URL" style="flex: 1" />
+                <n-input v-model:value="ep.base_url" placeholder="该格式端点的 Base URL" style="flex: 1 1 160px; min-width: 0" />
                 <n-button size="small" quaternary @click="removeExtraEndpoint(i)">移除</n-button>
               </div>
-              <n-button size="small" dashed block :disabled="!canAddEndpoint" @click="addExtraEndpoint">添加端点</n-button>
-              <div style="margin-top: 6px; font-size: 12px; line-height: 1.6; color: var(--text-3)">
+              <n-button size="small" dashed :disabled="!canAddEndpoint" @click="addExtraEndpoint">添加端点</n-button>
+              <div class="hint">
                 该上游以其它协议格式提供服务的入口（如 DeepSeek 的 Anthropic 端点）。入站请求格式命中时原生直通，不再转译；未命中走主格式。
               </div>
-              <n-alert v-if="extraEndpointError" type="warning" :bordered="false" style="margin-top: 8px">
+              <n-alert v-if="extraEndpointError" type="warning" :bordered="false" style="margin-top: var(--s2)">
                 {{ extraEndpointError }}
               </n-alert>
             </div>
@@ -550,7 +619,7 @@ onMounted(() => {
           <n-form-item label="连通性">
             <div style="width: 100%">
               <n-button size="small" :loading="formTesting" @click="testForm">测试连通性</n-button>
-              <n-alert v-if="formTestResult" :type="formTestResult.type" :bordered="false" style="margin-top: 8px">
+              <n-alert v-if="formTestResult" :type="formTestResult.type" :bordered="false" style="margin-top: var(--s2)">
                 {{ formTestResult.text }}
               </n-alert>
               <n-alert
@@ -558,7 +627,7 @@ onMounted(() => {
                 :key="r.format"
                 :type="r.view.type"
                 :bordered="false"
-                style="margin-top: 8px"
+                style="margin-top: var(--s2)"
               >
                 [{{ FORMAT_LABELS[r.format] ?? r.format }}] {{ r.view.text }}
               </n-alert>
@@ -601,21 +670,26 @@ onMounted(() => {
               style="width: 100%"
             />
           </n-form-item>
-          <n-button type="primary" block @click="save">{{ editing ? '保存' : '添加' }}</n-button>
         </n-form>
+        <template #footer>
+          <div class="modal-foot">
+            <n-button @click="showForm = false">取消</n-button>
+            <n-button type="primary" @click="save">{{ editing ? '保存' : '添加' }}</n-button>
+          </div>
+        </template>
       </n-card>
     </n-modal>
     <n-modal :show="showModelForm" @update:show="(show: boolean) => { if (!show) showModelForm = false }">
-      <n-card :title="`配置模型：${modelForm?.model_name ?? ''}`" :bordered="false" style="width:440px">
+      <n-card :title="`配置模型：${modelForm?.model_name ?? ''}`" :bordered="false" style="width: min(440px, calc(100vw - 32px))">
         <n-form label-placement="top" v-if="modelForm">
           <n-form-item label="上下文长度（tokens）">
             <div style="width: 100%">
               <n-input-number v-model:value="modelForm.context_length" :min="0" :step="1000" style="width: 100%" />
-              <n-space :size="6" style="margin-top: 6px">
+              <n-space :size="6" style="margin-top: var(--s2)">
                 <n-button
                   v-for="p in CTX_PRESETS"
                   :key="p.value"
-                  size="tiny"
+                  size="small"
                   :type="modelForm.context_length === p.value ? 'primary' : 'default'"
                   quaternary
                   @click="modelForm.context_length = p.value"
@@ -629,27 +703,34 @@ onMounted(() => {
           <n-form-item label="多模态">
             <n-space align="center" :size="8">
               <n-switch v-model:value="modelForm.multimodal" />
-              <span style="font-size: 12.5px; color: var(--text-3)">支持图片等非文本输入</span>
+              <span class="hint">支持图片等非文本输入</span>
             </n-space>
           </n-form-item>
-          <n-button type="primary" block @click="saveModel">保存</n-button>
         </n-form>
+        <template #footer>
+          <div class="modal-foot">
+            <n-button @click="showModelForm = false">取消</n-button>
+            <n-button type="primary" @click="saveModel">保存</n-button>
+          </div>
+        </template>
       </n-card>
     </n-modal>
     <input ref="importInput" type="file" accept=".json,application/json" style="display: none" @change="onImportFile" />
     <n-modal :show="pendingImport !== null" @update:show="(show: boolean) => { if (!show) pendingImport = null }">
-      <n-card title="导入配置" :bordered="false" style="width:440px">
-        <p style="margin: 0 0 4px; color: var(--text-2); font-size: 13.5px; line-height: 1.7">
+      <n-card title="导入配置" :bordered="false" style="width: min(440px, calc(100vw - 32px))">
+        <p class="modal-text">
           {{ pendingImport ? describeConfigFile(pendingImport) : '' }}
         </p>
-        <n-space justify="end" style="margin-top: 12px">
-          <n-button size="small" @click="pendingImport = null">取消</n-button>
-          <n-button type="primary" size="small" :loading="importing" @click="doImport">开始导入</n-button>
-        </n-space>
+        <template #footer>
+          <div class="modal-foot">
+            <n-button @click="pendingImport = null">取消</n-button>
+            <n-button type="primary" :loading="importing" @click="doImport">开始导入</n-button>
+          </div>
+        </template>
       </n-card>
     </n-modal>
     <n-modal :show="showHistory" @update:show="(show: boolean) => { if (!show) showHistory = false }">
-      <n-card :title="`余额/额度历史：${historyUpstream?.name ?? ''}`" :bordered="false" style="width:640px">
+      <n-card :title="`余额/额度历史：${historyUpstream?.name ?? ''}`" :bordered="false" style="width: min(640px, calc(100vw - 32px))">
         <n-data-table
           :bordered="false"
           size="small"
@@ -657,8 +738,12 @@ onMounted(() => {
           :data="historyRows"
           :loading="historyLoading"
           :row-key="(row: BalanceSnapshot) => row.id"
-        />
-        <div style="display: flex; justify-content: flex-end; margin-top: 12px">
+        >
+          <template #empty>
+            <EmptyState title="暂无余额/额度历史" />
+          </template>
+        </n-data-table>
+        <div class="pager">
           <n-pagination
             v-model:page="historyPage"
             :item-count="historyTotal"
@@ -670,3 +755,79 @@ onMounted(() => {
     </n-modal>
   </div>
 </template>
+
+<style scoped>
+/* 工具条：左侧标题 + 数量 + 分段筛选，右侧操作（原型 card-head.toolbar） */
+.bar.toolbar {
+  margin-bottom: 0;
+}
+.bar-left {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  flex-wrap: wrap;
+  min-width: 0;
+  /* 卡片头默认是 600 字重：这里压回常规，只有标题保留强调 */
+  font-weight: 400;
+}
+.bar-right {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-left: auto;
+}
+.bar-title {
+  font-size: var(--t-base);
+  font-weight: 600;
+  color: var(--text-1);
+  white-space: nowrap;
+}
+.bar-count {
+  font-size: var(--t-sm);
+  color: var(--text-4);
+}
+
+/* 表单里的说明文字与端点行 */
+.hint {
+  margin-top: var(--s2);
+  font-size: var(--t-sm);
+  line-height: 1.6;
+  color: var(--text-3);
+}
+.endpoint-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-bottom: var(--s2);
+  flex-wrap: wrap;
+}
+.modal-text {
+  margin: 0;
+  color: var(--text-2);
+  font-size: var(--t-base);
+  line-height: 1.7;
+}
+.modal-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: var(--s2);
+}
+.pager {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: var(--s3);
+}
+
+/* 窄屏：页头操作区与工具条换行，不撑破布局 */
+@media (max-width: 760px) {
+  .bar-left,
+  .bar-right {
+    width: 100%;
+    margin-left: 0;
+  }
+  :deep(.page-header) {
+    flex-wrap: wrap;
+    align-items: flex-start;
+  }
+}
+</style>
