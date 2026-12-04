@@ -127,7 +127,7 @@ function pct(i: number): string {
   flex: none;
 }
 .track {
-  stroke: rgba(148, 163, 184, 0.1);
+  stroke: var(--bg-subtle);
 }
 .seg {
   transition:
@@ -138,8 +138,8 @@ function pct(i: number): string {
 .center-value {
   font-size: 17px;
   font-weight: 700;
-  fill: var(--text);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  fill: var(--text-1);
+  font-family: var(--mono);
 }
 .center-label {
   font-size: 10.5px;
@@ -153,10 +153,9 @@ function pct(i: number): string {
   gap: 6px;
   padding: 6px 9px;
   border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--tip-bg);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  backdrop-filter: blur(6px);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  box-shadow: var(--shadow-pop);
   font-size: 11.5px;
   white-space: nowrap;
   z-index: 5;

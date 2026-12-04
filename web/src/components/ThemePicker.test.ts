@@ -1,11 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import ThemePicker from './ThemePicker.vue'
 import { THEME_STORAGE_KEY, initTheme } from '@/composables/useTheme'
-import { bodyHas, flush, mountPage, type AnyWrapper } from '@/test/ui'
+import { flush, mountPage, type AnyWrapper } from '@/test/ui'
 
 /**
- * 界面主题选择器：popover 内容 teleport 到 body，断言全部打在 document.body 上
- * （与 Upstreams 等页面测试同一套约定）。useTheme 是模块级单例，先 initTheme
+ * 外观切换：一排主题色点（role=radio）。useTheme 是模块级单例，先 initTheme
  * 把 watcher 装好，setTheme 的落盘 / 同步行为才会生效。
  */
 
@@ -37,54 +36,56 @@ afterEach(() => {
   wrapper = null
 })
 
-async function openPicker(): Promise<HTMLButtonElement> {
+async function mountPicker(): Promise<void> {
   wrapper = mountPage(ThemePicker)
   await flush()
-  const trigger = document.querySelector('.theme-picker') as HTMLButtonElement | null
-  if (!trigger) throw new Error('未找到主题选择器按钮')
-  trigger.click()
-  await flush()
-  return trigger
 }
 
-/** 选项按钮里还有一行配色说明，按显示名的前缀定位（不依赖整段文案）。 */
-async function clickThemeOption(name: string): Promise<void> {
-  const btn = Array.from(document.querySelectorAll<HTMLButtonElement>('.theme-option')).find(
-    (b) => (b.textContent ?? '').replace(/\s+/g, '').startsWith(name),
-  )
+function swatches(): HTMLButtonElement[] {
+  return Array.from(document.querySelectorAll<HTMLButtonElement>('.sw'))
+}
+
+function swatchOf(name: string): HTMLButtonElement {
+  const btn = swatches().find((b) => b.getAttribute('aria-label') === name)
   if (!btn) {
-    const names = Array.from(document.querySelectorAll('.theme-option .option-name')).map(
-      (e) => e.textContent,
-    )
-    throw new Error(`未找到主题选项「${name}」，当前选项：${names.join(' | ')}`)
+    const names = swatches().map((b) => b.getAttribute('aria-label')).join(' | ')
+    throw new Error('未找到主题「' + name + '」，当前主题：' + names)
   }
-  btn.click()
-  await flush()
+  return btn
 }
 
 describe('ThemePicker', () => {
-  it('初始显示深色，菜单列出全部五个主题', async () => {
-    const trigger = await openPicker()
-    expect(trigger.getAttribute('aria-label')).toBe('界面主题：深色')
-    for (const name of ['深色', '浅色', '初号机', '明日香', '凌波丽']) {
-      expect(bodyHas(name)).toBe(true)
-    }
+  it('五个主题色点，默认深色选中', async () => {
+    await mountPicker()
+
+    expect(swatches().map((b) => b.getAttribute('aria-label'))).toEqual([
+      '深色',
+      '浅色',
+      '初号机',
+      '明日香',
+      '凌波丽',
+    ])
+    expect(swatchOf('深色').getAttribute('aria-checked')).toBe('true')
+    expect(document.querySelector('.theme-name')?.textContent).toBe('深色')
   })
 
   it('选择初号机：落盘、同步 <html data-theme>、标记选中', async () => {
-    const trigger = await openPicker()
-    await clickThemeOption('初号机')
+    await mountPicker()
+
+    swatchOf('初号机').click()
+    await flush()
     expect(document.documentElement.dataset.theme).toBe('eva-01')
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('eva-01')
-    // 触发按钮的提示跟随当前主题
-    expect(trigger.getAttribute('aria-label')).toBe('界面主题：初号机')
+    expect(swatchOf('初号机').getAttribute('aria-checked')).toBe('true')
+    expect(swatchOf('深色').getAttribute('aria-checked')).toBe('false')
+    expect(document.querySelector('.theme-name')?.textContent).toBe('初号机')
 
     // 再选浅色：同一个控件同时管明暗与机体色
-    trigger.click()
+    swatchOf('浅色').click()
     await flush()
-    await clickThemeOption('浅色')
     expect(document.documentElement.dataset.theme).toBe('light')
     expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe('light')
-    expect(trigger.getAttribute('aria-label')).toBe('界面主题：浅色')
+    expect(swatchOf('浅色').getAttribute('aria-checked')).toBe('true')
+    expect(document.querySelector('.theme-name')?.textContent).toBe('浅色')
   })
 })

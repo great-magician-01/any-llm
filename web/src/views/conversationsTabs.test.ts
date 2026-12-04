@@ -89,10 +89,16 @@ describe('对话记录页', () => {
     expect(messagesOf("error")).toHaveLength(0)
   })
 
-  it('SQLite 归档关闭时两个 tab 都显示提示', async () => {
-    api.on('GET', '/conversations', { data: { data: [], total: 0, disabled: true } })
+  it('SQLite 归档关闭时显示未启用提示', async () => {
+    // mock 按注册顺序消费回复（beforeEach 已登记默认列表），要让首屏就拿到
+    // 「归档关闭」的响应得重装一份只含该路由的 mock
+    api.restore()
+    api = createApiMock()
+      .on('GET', '/conversations', { data: { data: [], total: 0, disabled: true } })
+      .install()
     wrapper = mountPage(Conversations as any)
     await flush()
+    expect(document.body.textContent).toContain('对话归档未启用')
     expect(document.body.textContent).toContain('PostgreSQL')
     expect(messagesOf("error")).toHaveLength(0)
   })

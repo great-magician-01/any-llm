@@ -4,7 +4,7 @@
  * 守的规则：
  *   - 所有管理端请求都带 /api/admin 前缀与 cookie（withCredentials），
  *     JSON 请求头默认带上——漏一处就是整站 401 或后端解析不到 body；
- *   - 401 时清掉本地登录标记并跳登录页（玻璃套件跳玻璃登录页）；
+ *   - 401 时清掉本地登录标记并跳登录页；
  *   - 并发多个 401 只跳一次（否则整屏请求会各自改一次 hash）；
  *   - 拦截器必须原样把错误抛回去：页面靠 err.response.data.error 给用户看服务端原文。
  */
@@ -53,28 +53,14 @@ describe('api client 401 并发去重', () => {
   it('并发 5 个 401 只清一次登录标记、只跳一次登录页', async () => {
     localStorage.setItem('authed', '1')
     const removeSpy = vi.spyOn(localStorage, 'removeItem')
-    for (let i = 0; i < 5; i++) api.on('get', `/thing${i}`, { status: 401, data: { error: 'unauthorized' } })
+    for (let i = 0; i < 5; i++) api.on('get', '/thing' + i, { status: 401, data: { error: 'unauthorized' } })
 
-    const results = await Promise.allSettled([0, 1, 2, 3, 4].map((i) => client.get(`/thing${i}`)))
+    const results = await Promise.allSettled([0, 1, 2, 3, 4].map((i) => client.get('/thing' + i)))
 
     // 401 不能被吞掉：5 个调用各自都要 reject（页面据此走错误分支）
     expect(results.map((r) => r.status)).toEqual(['rejected', 'rejected', 'rejected', 'rejected', 'rejected'])
     expect(removeSpy.mock.calls.filter((c) => c[0] === 'authed')).toHaveLength(1)
     expect(window.location.hash).toBe('#/login')
-  })
-
-  // 规则：玻璃套件同样只跳一次，且必须落在玻璃登录页（不能把人踢回经典主题）
-  it('玻璃套件下并发 401 同样只跳一次，且跳玻璃登录页', async () => {
-    window.location.hash = '#/glass/keys'
-    localStorage.setItem('authed', '1')
-    expect(window.location.hash).toBe('#/glass/keys') // 前置条件：确实站在玻璃页上
-    const removeSpy = vi.spyOn(localStorage, 'removeItem')
-    for (let i = 0; i < 4; i++) api.on('get', `/thing${i}`, { status: 401, data: {} })
-
-    await Promise.allSettled([0, 1, 2, 3].map((i) => client.get(`/thing${i}`)))
-
-    expect(removeSpy.mock.calls.filter((c) => c[0] === 'authed')).toHaveLength(1)
-    expect(window.location.hash).toBe('#/glass/login')
   })
 
   // 规则：已经在登录页时不再重复清理与跳转（原地跳会刷掉用户正在输入的登录表单）

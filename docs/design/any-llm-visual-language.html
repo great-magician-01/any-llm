@@ -1,0 +1,1222 @@
+<!doctype html>
+<html lang="zh-CN" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>any-llm · 新视觉语言原型</title>
+    <style>
+      /* =====================================================================
+         1. 设计令牌
+         原则：中性灰阶承担 95% 的界面，彩色只出现在「强调色 + 语义色 + 图表」三处；
+         层级靠 1px 描边与表面明度差，不靠阴影与发光；所有主题共用同一套派生公式。
+         ===================================================================== */
+      :root {
+        --font: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC',
+          'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+        --mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, 'Courier New', monospace;
+
+        /* 间距：4 的倍数 */
+        --s1: 4px; --s2: 8px; --s3: 12px; --s4: 16px; --s5: 20px; --s6: 24px; --s8: 32px;
+        /* 圆角 */
+        --r-sm: 6px; --r-md: 8px; --r-lg: 10px; --r-xl: 14px;
+        /* 字号 */
+        --t-xs: 11px; --t-sm: 12px; --t-base: 13px; --t-md: 14px; --t-lg: 16px;
+        --t-xl: 20px; --t-2xl: 24px;
+        /* 控件高度 */
+        --h-sm: 28px; --h-md: 32px; --h-lg: 36px;
+
+        --dur: 120ms;
+        --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+
+        /* 派生层次：所有主题只换基础色，这套公式不动 */
+        --accent-soft: color-mix(in srgb, var(--accent) 14%, transparent);
+        --accent-border: color-mix(in srgb, var(--accent) 42%, transparent);
+        --ok-soft: color-mix(in srgb, var(--ok) 14%, transparent);
+        --warn-soft: color-mix(in srgb, var(--warn) 14%, transparent);
+        --err-soft: color-mix(in srgb, var(--err) 14%, transparent);
+        --ring: 0 0 0 3px color-mix(in srgb, var(--accent) 24%, transparent);
+      }
+
+      /* 深色（默认） */
+      :root,
+      :root[data-theme='dark'] {
+        color-scheme: dark;
+        --bg: #0a0a0c;
+        --bg-elevated: #101013;
+        --bg-subtle: #17171b;
+        --border: rgba(255, 255, 255, 0.08);
+        --border-strong: rgba(255, 255, 255, 0.14);
+        --text-1: #ededf0;
+        --text-2: #a8a8b3;
+        --text-3: #7c7c88;
+        --text-4: #565661;
+        --accent: #6a8dff;
+        --accent-hover: #7f9dff;
+        --accent-fg: #ffffff;
+        --accent-text: #9db2ff;
+        --brand-2: #22d3ee;
+        --ok: #3ecf8e;
+        --warn: #f5b544;
+        --err: #f0616d;
+        --info: #58a6ff;
+        --chart-1: #6a8dff; --chart-2: #3ecf8e; --chart-3: #f5b544; --chart-4: #f0616d;
+        --chart-5: #a78bfa; --chart-6: #58a6ff; --chart-7: #f472b6; --chart-8: #8b8b96;
+        --shadow-pop: 0 24px 48px rgba(0, 0, 0, 0.55);
+      }
+
+      /* 浅色 */
+      :root[data-theme='light'] {
+        color-scheme: light;
+        --bg: #f7f7f8;
+        --bg-elevated: #ffffff;
+        --bg-subtle: #f0f0f2;
+        --border: rgba(0, 0, 0, 0.08);
+        --border-strong: rgba(0, 0, 0, 0.14);
+        --text-1: #18181b;
+        --text-2: #4a4a52;
+        --text-3: #74747e;
+        --text-4: #a1a1aa;
+        --accent: #3d6fe6;
+        --accent-hover: #3462d0;
+        --accent-fg: #ffffff;
+        --accent-text: #2f5fd0;
+        --brand-2: #0ea5c4;
+        --ok: #17936b;
+        --warn: #b7791f;
+        --err: #d64550;
+        --info: #2f6fde;
+        --chart-1: #3d6fe6; --chart-2: #17936b; --chart-3: #c98a1c; --chart-4: #d64550;
+        --chart-5: #7c5cf0; --chart-6: #2f8fd8; --chart-7: #d6508f; --chart-8: #8b8b96;
+        --shadow-pop: 0 24px 48px rgba(15, 15, 20, 0.16);
+      }
+
+      /* 机体主题：同一套中性结构，只把表面与文字向机体色偏一点，装饰全部去掉 */
+      :root[data-theme='eva-01'] {
+        color-scheme: dark;
+        --bg: #0a0910;
+        --bg-elevated: #110f19;
+        --bg-subtle: #181624;
+        --border: rgba(255, 255, 255, 0.08);
+        --border-strong: rgba(190, 175, 255, 0.16);
+        --text-1: #eeecf6;
+        --text-2: #aaa5c0;
+        --text-3: #7d7893;
+        --text-4: #58546b;
+        --accent: #9b6dff;
+        --accent-hover: #ac84ff;
+        --accent-fg: #ffffff;
+        --accent-text: #b99cff;
+        --brand-2: #a3e635;
+        --ok: #84cc16;
+        --warn: #f5b544;
+        --err: #f0616d;
+        --info: #8b7cf8;
+        --chart-1: #9b6dff; --chart-2: #a3e635; --chart-3: #f5b544; --chart-4: #f0616d;
+        --chart-5: #6ee7b7; --chart-6: #58a6ff; --chart-7: #f472b6; --chart-8: #8b8b96;
+        --shadow-pop: 0 24px 48px rgba(4, 2, 12, 0.6);
+      }
+      :root[data-theme='eva-02'] {
+        color-scheme: dark;
+        --bg: #0e0a0b;
+        --bg-elevated: #161012;
+        --bg-subtle: #1e1618;
+        --border: rgba(255, 255, 255, 0.08);
+        --border-strong: rgba(255, 190, 180, 0.16);
+        --text-1: #f4ecea;
+        --text-2: #c0aaa6;
+        --text-3: #8c7571;
+        --text-4: #63514e;
+        --accent: #ef4444;
+        --accent-hover: #f25c5c;
+        --accent-fg: #ffffff;
+        --accent-text: #f98080;
+        --brand-2: #fb923c;
+        --ok: #3ecf8e;
+        --warn: #fb923c;
+        --err: #ec4899;
+        --info: #58a6ff;
+        --chart-1: #ef4444; --chart-2: #fb923c; --chart-3: #f5b544; --chart-4: #ec4899;
+        --chart-5: #a78bfa; --chart-6: #58a6ff; --chart-7: #3ecf8e; --chart-8: #8b8b96;
+        --shadow-pop: 0 24px 48px rgba(10, 2, 4, 0.6);
+      }
+      :root[data-theme='eva-00'] {
+        color-scheme: dark;
+        --bg: #080b0f;
+        --bg-elevated: #0e141a;
+        --bg-subtle: #151d25;
+        --border: rgba(255, 255, 255, 0.08);
+        --border-strong: rgba(170, 215, 245, 0.16);
+        --text-1: #eaf1f7;
+        --text-2: #a5b7c5;
+        --text-3: #718594;
+        --text-4: #4f6270;
+        --accent: #2f9bdc;
+        --accent-hover: #47a9e4;
+        --accent-fg: #ffffff;
+        --accent-text: #6cc0ee;
+        --brand-2: #fcd34d;
+        --ok: #3ecf8e;
+        --warn: #fcd34d;
+        --err: #f0616d;
+        --info: #2f9bdc;
+        --chart-1: #2f9bdc; --chart-2: #fcd34d; --chart-3: #3ecf8e; --chart-4: #f0616d;
+        --chart-5: #a78bfa; --chart-6: #58a6ff; --chart-7: #f472b6; --chart-8: #8b8b96;
+        --shadow-pop: 0 24px 48px rgba(2, 6, 10, 0.6);
+      }
+
+      /* =====================================================================
+         2. 基础
+         ===================================================================== */
+      * { box-sizing: border-box; }
+      html, body { height: 100%; }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--text-2);
+        font: var(--t-base) / 1.55 var(--font);
+        -webkit-font-smoothing: antialiased;
+        -moz-osx-font-smoothing: grayscale;
+      }
+      button, input, select { font: inherit; color: inherit; }
+      [hidden] { display: none !important; }
+      ::selection { background: var(--accent-soft); }
+      .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+      .icon {
+        width: 16px; height: 16px; flex: none;
+        fill: none; stroke: currentColor; stroke-width: 1.6;
+        stroke-linecap: round; stroke-linejoin: round;
+      }
+
+      /* =====================================================================
+         3. 外壳：侧栏与内容区同底色，只用一条描边分隔
+         ===================================================================== */
+      .app { display: flex; height: 100vh; }
+      .sider {
+        width: 232px; flex: none;
+        display: flex; flex-direction: column;
+        padding: 14px 12px 12px;
+        border-right: 1px solid var(--border);
+        background: var(--bg);
+      }
+      .brand { display: flex; align-items: center; gap: 10px; padding: 4px 8px 12px; }
+      .brand-mark { width: 26px; height: 26px; flex: none; }
+      .brand-text { display: flex; flex-direction: column; line-height: 1.25; }
+      .brand-name { font-size: var(--t-md); font-weight: 600; color: var(--text-1); letter-spacing: -0.01em; }
+      .brand-sub { font-size: 10px; letter-spacing: 0.14em; color: var(--text-4); }
+
+      .nav { display: flex; flex-direction: column; gap: 2px; margin-top: 4px; }
+      .nav-group { padding: 14px 8px 6px; font-size: var(--t-xs); color: var(--text-4); letter-spacing: 0.04em; }
+      .nav-item {
+        position: relative;
+        display: flex; align-items: center; gap: 9px;
+        height: var(--h-md); padding: 0 8px;
+        border-radius: var(--r-md);
+        color: var(--text-2); text-decoration: none; cursor: pointer;
+        transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+      }
+      .nav-item:hover { background: var(--bg-subtle); color: var(--text-1); }
+      .nav-item.active { background: var(--accent-soft); color: var(--accent-text); }
+      .nav-item.active::before {
+        content: ''; position: absolute; left: -12px; top: 8px; bottom: 8px;
+        width: 2px; border-radius: 2px; background: var(--accent);
+      }
+      .nav-item .icon { color: var(--text-4); }
+      .nav-item:hover .icon { color: var(--text-2); }
+      .nav-item.active .icon { color: var(--accent-text); }
+
+      .sider-foot { margin-top: auto; padding-top: 12px; border-top: 1px solid var(--border); }
+      .theme-row { display: flex; align-items: center; gap: 6px; padding: 0 6px; }
+      .sw {
+        position: relative; width: 22px; height: 22px; padding: 0;
+        border-radius: 50%; border: 1px solid var(--border-strong);
+        background: var(--sw-bg); cursor: pointer;
+        transition: box-shadow var(--dur) var(--ease);
+      }
+      .sw::after {
+        content: ''; position: absolute; inset: 0; margin: auto;
+        width: 8px; height: 8px; border-radius: 50%; background: var(--sw-accent);
+      }
+      .sw:hover { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--border-strong); }
+      .sw.on { box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--accent); }
+      .sw:focus-visible { outline: none; box-shadow: 0 0 0 2px var(--bg), 0 0 0 3.5px var(--accent); }
+      .sw[data-theme='dark'] { --sw-bg: #0a0a0c; --sw-accent: #6a8dff; }
+      .sw[data-theme='light'] { --sw-bg: #f7f7f8; --sw-accent: #3d6fe6; }
+      .sw[data-theme='eva-01'] { --sw-bg: #110f19; --sw-accent: #9b6dff; }
+      .sw[data-theme='eva-02'] { --sw-bg: #161012; --sw-accent: #ef4444; }
+      .sw[data-theme='eva-00'] { --sw-bg: #0e141a; --sw-accent: #2f9bdc; }
+      .theme-caption { padding: 8px 6px 0; font-size: var(--t-xs); color: var(--text-4); }
+      .user-row { display: flex; align-items: center; gap: 8px; margin-top: 10px; padding: 0 2px; }
+      .avatar {
+        width: 22px; height: 22px; flex: none; border-radius: 50%;
+        display: inline-flex; align-items: center; justify-content: center;
+        background: var(--bg-subtle); border: 1px solid var(--border);
+        font-size: var(--t-xs); color: var(--text-2);
+      }
+      .user-name { font-size: var(--t-sm); color: var(--text-2); flex: 1; }
+
+      .main { flex: 1; min-width: 0; overflow: auto; }
+      .page {
+        max-width: 1400px; margin: 0 auto;
+        padding: 28px 32px 64px;
+        display: flex; flex-direction: column; gap: 20px;
+      }
+      .proto-bar { display: flex; align-items: center; gap: 8px; font-size: var(--t-sm); color: var(--text-3); }
+      .proto-tag {
+        display: inline-flex; align-items: center; height: 20px; padding: 0 8px;
+        border: 1px solid var(--border-strong); border-radius: 999px;
+        font-size: var(--t-xs); color: var(--text-2);
+      }
+
+      /* =====================================================================
+         4. 页头
+         ===================================================================== */
+      .page-header { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
+      .page-title { margin: 0; font-size: var(--t-xl); font-weight: 600; line-height: 1.3; color: var(--text-1); letter-spacing: -0.02em; }
+      .page-desc { margin: 4px 0 0; font-size: var(--t-base); color: var(--text-3); }
+      .page-actions { display: flex; align-items: center; gap: 8px; flex: none; }
+      .meta { font-size: var(--t-sm); color: var(--text-4); margin-right: 4px; }
+
+      /* =====================================================================
+         5. 通用组件：按钮 / 输入 / 分段 / 卡片 / 标签
+         ===================================================================== */
+      .btn {
+        display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+        height: var(--h-md); padding: 0 12px;
+        border: 1px solid transparent; border-radius: var(--r-md);
+        background: transparent; color: var(--text-2);
+        font-size: var(--t-base); white-space: nowrap; cursor: pointer;
+        transition: background var(--dur) var(--ease), border-color var(--dur) var(--ease), color var(--dur) var(--ease);
+      }
+      .btn:hover { background: var(--bg-subtle); color: var(--text-1); }
+      .btn:focus-visible { outline: none; box-shadow: var(--ring); }
+      .btn-secondary { border-color: var(--border-strong); }
+      .btn-secondary:hover { border-color: var(--text-4); }
+      .btn-primary { background: var(--accent); color: var(--accent-fg); font-weight: 500; }
+      .btn-primary:hover { background: var(--accent-hover); color: var(--accent-fg); }
+      .btn-danger:hover { color: var(--err); background: var(--err-soft); }
+      .btn-icon { width: var(--h-md); padding: 0; }
+      .btn-sm { height: var(--h-sm); padding: 0 8px; font-size: var(--t-sm); }
+      .btn-sm.btn-icon { width: var(--h-sm); }
+
+      .input, .select {
+        height: var(--h-md); padding: 0 10px;
+        border: 1px solid var(--border); border-radius: var(--r-md);
+        background: var(--bg-subtle); color: var(--text-1);
+        font-size: var(--t-base); outline: none;
+        transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+      }
+      .input::placeholder { color: var(--text-4); }
+      .input:focus, .select:focus { border-color: var(--accent); box-shadow: var(--ring); }
+
+      .seg {
+        display: inline-flex; padding: 2px;
+        border: 1px solid var(--border); border-radius: var(--r-md);
+        background: var(--bg-subtle);
+      }
+      .seg button {
+        height: 26px; padding: 0 10px;
+        border: 0; border-radius: var(--r-sm);
+        background: transparent; color: var(--text-3);
+        font-size: var(--t-sm); cursor: pointer;
+        transition: background var(--dur) var(--ease), color var(--dur) var(--ease);
+      }
+      .seg button:hover { color: var(--text-1); }
+      .seg button.on { background: var(--bg-elevated); color: var(--text-1); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14); }
+      .seg button:focus-visible { outline: none; box-shadow: var(--ring); }
+
+      .card { background: var(--bg-elevated); border: 1px solid var(--border); border-radius: var(--r-lg); }
+      .card-head {
+        display: flex; align-items: center; justify-content: space-between; gap: 12px;
+        padding: 12px 16px; border-bottom: 1px solid var(--border);
+      }
+      .card-title-wrap { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+      .card-title { font-size: var(--t-base); font-weight: 600; color: var(--text-1); white-space: nowrap; }
+      .card-meta { font-size: var(--t-sm); color: var(--text-4); white-space: nowrap; }
+      .card-body { padding: 16px; }
+
+      .tag {
+        display: inline-flex; align-items: center; height: 20px; padding: 0 6px;
+        border: 1px solid var(--border-strong); border-radius: 5px;
+        font-family: var(--mono); font-size: var(--t-xs); color: var(--text-2);
+      }
+
+      /* =====================================================================
+         6. 指标卡
+         ===================================================================== */
+      .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+      .kpi { padding: 14px 16px 12px; }
+      .kpi-label { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: var(--t-sm); color: var(--text-3); }
+      .kpi-spark { width: 64px; height: 22px; flex: none; }
+      .kpi-spark path { fill: none; stroke: var(--accent); stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+      .kpi-value {
+        margin-top: 10px; font-size: var(--t-2xl); font-weight: 600; line-height: 1.2;
+        color: var(--text-1); letter-spacing: -0.02em; font-variant-numeric: tabular-nums;
+      }
+      .kpi-sub { margin-top: 8px; display: flex; align-items: center; gap: 8px; font-size: var(--t-sm); color: var(--text-3); }
+      .delta { padding: 1px 6px; border-radius: 999px; font-size: var(--t-xs); font-variant-numeric: tabular-nums; }
+      .delta.up { color: var(--ok); background: var(--ok-soft); }
+      .delta.down { color: var(--err); background: var(--err-soft); }
+
+      /* =====================================================================
+         7. 图表与排行
+         ===================================================================== */
+      .grid-2 { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr); gap: 12px; align-items: stretch; }
+      .legend { display: flex; align-items: center; gap: 14px; margin-bottom: 8px; font-size: var(--t-sm); color: var(--text-3); }
+      .legend span { display: inline-flex; align-items: center; gap: 6px; }
+      .legend i { width: 8px; height: 8px; border-radius: 2px; }
+      .legend i.ln { width: 12px; height: 2px; border-radius: 1px; }
+      .chart { position: relative; }
+      .chart svg { display: block; }
+      .chart .grid { stroke: var(--border); }
+      .chart .tick { font-size: 10.5px; fill: var(--text-4); font-family: var(--mono); }
+      .chart .cbar.b1 { fill: var(--chart-1); }
+      .chart .cbar.b2 { fill: var(--chart-2); }
+      .chart .day { transition: opacity var(--dur) var(--ease); }
+      .chart.dim .day { opacity: 0.35; }
+      .chart.dim .day.hot { opacity: 1; }
+      .chart .line { fill: none; stroke: var(--ok); stroke-width: 1.5; stroke-linejoin: round; stroke-linecap: round; }
+      .chart .pt { fill: var(--ok); }
+      .chart .guide { stroke: var(--border-strong); stroke-dasharray: 3 3; }
+      .tip {
+        position: absolute; z-index: 5; min-width: 136px; padding: 8px 10px;
+        border: 1px solid var(--border-strong); border-radius: var(--r-md);
+        background: var(--bg-elevated); box-shadow: var(--shadow-pop);
+        pointer-events: none; font-size: var(--t-sm);
+      }
+      .tip-title { margin-bottom: 4px; font-size: var(--t-xs); color: var(--text-3); }
+      .tip-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; line-height: 1.8; }
+      .tip-name { display: inline-flex; align-items: center; gap: 6px; color: var(--text-3); }
+      .tip-dot { width: 7px; height: 7px; border-radius: 2px; }
+      .tip-val { color: var(--text-1); }
+      .tip-row.total { margin-top: 3px; padding-top: 3px; border-top: 1px solid var(--border); }
+
+      .rank { display: flex; flex-direction: column; gap: 14px; }
+      .rank-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+      .rank-name { font-size: var(--t-sm); color: var(--text-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .rank-val { flex: none; font-size: var(--t-sm); color: var(--text-1); }
+      .rank-bar { margin-top: 6px; height: 4px; border-radius: 2px; background: var(--bg-subtle); overflow: hidden; }
+      .rank-bar i { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
+      .rank-sub { margin-top: 5px; font-size: var(--t-xs); color: var(--text-4); }
+
+      /* =====================================================================
+         8. 表格：细线分隔、无竖线、悬停整行、额度条内嵌
+         ===================================================================== */
+      .toolbar { flex-wrap: wrap; }
+      .toolbar-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-width: 0; }
+      .toolbar-right { display: flex; align-items: center; gap: 8px; margin-left: auto; }
+      .search { position: relative; display: inline-flex; align-items: center; }
+      .search .icon { position: absolute; left: 9px; width: 14px; height: 14px; color: var(--text-4); }
+      .search .input { width: 220px; padding-left: 28px; }
+      .bulk {
+        display: inline-flex; align-items: center; gap: 8px;
+        padding-right: 10px; margin-right: 2px; border-right: 1px solid var(--border);
+        font-size: var(--t-sm); color: var(--text-2);
+      }
+      .table-wrap { overflow-x: auto; }
+      table { width: 100%; border-collapse: collapse; font-size: var(--t-base); }
+      thead th {
+        position: sticky; top: 0; z-index: 1;
+        padding: 9px 16px; text-align: left;
+        background: var(--bg-elevated); border-bottom: 1px solid var(--border);
+        font-size: var(--t-sm); font-weight: 500; color: var(--text-3); white-space: nowrap;
+      }
+      tbody td { height: 46px; padding: 0 16px; border-bottom: 1px solid var(--border); vertical-align: middle; }
+      tbody tr:last-child td { border-bottom: 0; }
+      tbody tr:hover td { background: var(--bg-subtle); }
+      tbody tr.selected td { background: var(--accent-soft); }
+      .col-check { width: 40px; padding-right: 0 !important; }
+      .col-actions { width: 120px; text-align: right; }
+      td.col-actions { text-align: right; white-space: nowrap; }
+      .cb { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); cursor: pointer; vertical-align: middle; }
+      .cell-name { font-size: var(--t-base); color: var(--text-1); }
+      .cell-sub { font-size: var(--t-xs); color: var(--text-4); }
+      .muted { font-size: var(--t-sm); color: var(--text-4); }
+      .quota-text { font-size: var(--t-sm); color: var(--text-2); }
+      .quota-limit { color: var(--text-4); }
+      .bar { margin-top: 5px; height: 4px; width: 120px; border-radius: 2px; background: var(--bg-subtle); overflow: hidden; }
+      .bar i { display: block; height: 100%; border-radius: 2px; background: var(--accent); }
+      .bar.warn i { background: var(--warn); }
+      .bar.err i { background: var(--err); }
+      .status { display: inline-flex; align-items: center; gap: 7px; font-size: var(--t-sm); color: var(--text-2); white-space: nowrap; }
+      .dot { width: 6px; height: 6px; flex: none; border-radius: 50%; background: var(--text-4); }
+      .dot.ok { background: var(--ok); }
+      .dot.warn { background: var(--warn); }
+      .dot.err { background: var(--err); }
+      .empty { padding: 40px 16px; text-align: center; }
+      .empty-title { font-size: var(--t-base); color: var(--text-2); }
+      .empty-sub { margin-top: 4px; font-size: var(--t-sm); color: var(--text-4); }
+
+      /* =====================================================================
+         9. 设计令牌一览（给评审看，不属于正式界面）
+         ===================================================================== */
+      .tokens { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px 24px; }
+      .token-group { display: flex; flex-direction: column; gap: 8px; }
+      .token-label { font-size: var(--t-xs); color: var(--text-4); letter-spacing: 0.04em; }
+      .swatches { display: flex; flex-wrap: wrap; gap: 6px; }
+      .chip {
+        display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px;
+        border: 1px solid var(--border); border-radius: var(--r-sm);
+        font-size: var(--t-xs); color: var(--text-2);
+      }
+      .chip::before {
+        content: ''; width: 10px; height: 10px; border-radius: 3px; background: var(--c);
+        box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.28);
+      }
+      .type-scale { display: flex; align-items: baseline; flex-wrap: wrap; gap: 14px; color: var(--text-1); }
+      .type-scale span { color: var(--text-2); }
+      .radii { display: flex; gap: 10px; }
+      .radii i {
+        display: inline-flex; align-items: center; justify-content: center;
+        width: 40px; height: 28px; border: 1px solid var(--border-strong); background: var(--bg-subtle);
+        font-size: var(--t-xs); font-style: normal; color: var(--text-3);
+      }
+
+      /* =====================================================================
+         10. 弹窗与提示
+         ===================================================================== */
+      .modal-backdrop {
+        position: fixed; inset: 0; z-index: 50;
+        display: flex; align-items: center; justify-content: center; padding: 24px;
+        background: rgba(0, 0, 0, 0.5);
+      }
+      .modal {
+        width: min(480px, 100%); max-height: 100%; overflow: auto;
+        background: var(--bg-elevated); border: 1px solid var(--border-strong);
+        border-radius: var(--r-xl); box-shadow: var(--shadow-pop);
+      }
+      .modal-head { display: flex; align-items: center; justify-content: space-between; padding: 16px 18px 0; }
+      .modal-title { font-size: var(--t-md); font-weight: 600; color: var(--text-1); }
+      .modal-body { display: flex; flex-direction: column; gap: 14px; padding: 16px 18px; }
+      .modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 12px 18px; border-top: 1px solid var(--border); }
+      .form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+      .field { display: flex; flex-direction: column; gap: 6px; }
+      .field label { font-size: var(--t-sm); color: var(--text-2); }
+      .hint { font-size: var(--t-xs); color: var(--text-4); }
+      .switch-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+      .switch { position: relative; width: 32px; height: 18px; flex: none; }
+      .switch input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
+      .switch i { position: absolute; inset: 0; border-radius: 999px; background: var(--border-strong); transition: background var(--dur) var(--ease); }
+      .switch i::after {
+        content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px;
+        border-radius: 50%; background: #fff; transition: transform var(--dur) var(--ease);
+      }
+      .switch input:checked + i { background: var(--accent); }
+      .switch input:checked + i::after { transform: translateX(14px); }
+      .switch input:focus-visible + i { box-shadow: var(--ring); }
+      .toast {
+        position: fixed; left: 50%; bottom: 24px; z-index: 60;
+        transform: translateX(-50%);
+        padding: 8px 12px; border: 1px solid var(--border-strong); border-radius: var(--r-md);
+        background: var(--bg-elevated); box-shadow: var(--shadow-pop);
+        font-size: var(--t-sm); color: var(--text-1);
+        opacity: 0; pointer-events: none; transition: opacity 150ms var(--ease);
+      }
+      .toast.show { opacity: 1; }
+
+      /* =====================================================================
+         11. 断点
+         ===================================================================== */
+      @media (max-width: 1120px) {
+        .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+        .grid-2 { grid-template-columns: 1fr; }
+        .tokens { grid-template-columns: 1fr; }
+      }
+      @media (max-width: 820px) {
+        .sider { display: none; }
+        .page { padding: 20px 16px 48px; }
+        .kpi-grid { grid-template-columns: 1fr; }
+        .page-header { flex-direction: column; align-items: flex-start; }
+        .search .input { width: 100%; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * { transition: none !important; }
+      }
+    </style>
+  </head>
+  <body>
+    <!-- 图标精灵：沿用项目里 AppIcon 的同一套 24 网格描边路径 -->
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="i-dashboard" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></symbol>
+      <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 2 2 7l10 5 10-5-10-5z" /><path d="m2 17 10 5 10-5" /><path d="m2 12 10 5 10-5" /></symbol>
+      <symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71" /><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71" /></symbol>
+      <symbol id="i-key" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="4.5" /><path d="m11 12 10-10" /><path d="m16 7 3 3" /></symbol>
+      <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v18h18" /><path d="M8 17v-6" /><path d="M13 17V7" /><path d="M18 17v-3" /></symbol>
+      <symbol id="i-pulse" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2" /></symbol>
+      <symbol id="i-wallet" viewBox="0 0 24 24"><path d="M20 7H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h13v4" /><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1" /><path d="M16 13.5h.01" /></symbol>
+      <symbol id="i-chat" viewBox="0 0 24 24"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z" /></symbol>
+      <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36" /><path d="M21 3v6h-6" /></symbol>
+      <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14" /><path d="M5 12h14" /></symbol>
+      <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></symbol>
+      <symbol id="i-logout" viewBox="0 0 24 24"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><path d="m16 17 5-5-5-5" /><path d="M21 12H9" /></symbol>
+      <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1" /><circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /></symbol>
+      <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18" /><path d="m6 6 12 12" /></symbol>
+    </svg>
+
+    <div class="app">
+      <aside class="sider">
+        <div class="brand">
+          <!-- 品牌标改为单色：任何主题下都是「亮底 + 反色箭头」，对比度恒定 -->
+          <svg class="brand-mark" viewBox="0 0 48 48" aria-hidden="true">
+            <rect width="48" height="48" rx="11" fill="var(--text-1)" />
+            <g fill="none" stroke="var(--bg)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14 13.5C18 13.5 19.8 20.6 24.4 22.6" />
+              <path d="M14 24h9" />
+              <path d="M14 34.5C18 34.5 19.8 27.4 24.4 25.4" />
+              <path d="M25 24h9.2" />
+              <path d="M30.6 19.2 36.5 24l-5.9 4.8" />
+            </g>
+            <circle cx="11.3" cy="13.5" r="2.3" fill="var(--bg)" />
+            <circle cx="11.3" cy="24" r="2.3" fill="var(--bg)" />
+            <circle cx="11.3" cy="34.5" r="2.3" fill="var(--bg)" />
+          </svg>
+          <div class="brand-text">
+            <span class="brand-name">any-llm</span>
+            <span class="brand-sub">LLM GATEWAY</span>
+          </div>
+        </div>
+
+        <nav class="nav" id="nav">
+          <div class="nav-group">网关</div>
+          <a class="nav-item active" href="#dashboard"><svg class="icon"><use href="#i-dashboard" /></svg>概览</a>
+          <a class="nav-item" href="#upstreams"><svg class="icon"><use href="#i-layers" /></svg>上游管理</a>
+          <a class="nav-item" href="#aliases"><svg class="icon"><use href="#i-link" /></svg>模型别名</a>
+          <a class="nav-item" href="#keys"><svg class="icon"><use href="#i-key" /></svg>API 密钥</a>
+          <div class="nav-group">观测</div>
+          <a class="nav-item" href="#usage"><svg class="icon"><use href="#i-chart" /></svg>用量统计</a>
+          <a class="nav-item" href="#monitoring"><svg class="icon"><use href="#i-pulse" /></svg>运行监控</a>
+          <a class="nav-item" href="#bills"><svg class="icon"><use href="#i-wallet" /></svg>账单</a>
+          <a class="nav-item" href="#conversations"><svg class="icon"><use href="#i-chat" /></svg>对话记录</a>
+        </nav>
+
+        <div class="sider-foot">
+          <div class="theme-row" role="radiogroup" aria-label="界面主题" id="themes">
+            <button class="sw on" data-theme="dark" role="radio" aria-checked="true" aria-label="深色" title="深色"></button>
+            <button class="sw" data-theme="light" role="radio" aria-checked="false" aria-label="浅色" title="浅色"></button>
+            <button class="sw" data-theme="eva-01" role="radio" aria-checked="false" aria-label="初号机" title="初号机"></button>
+            <button class="sw" data-theme="eva-02" role="radio" aria-checked="false" aria-label="明日香" title="明日香"></button>
+            <button class="sw" data-theme="eva-00" role="radio" aria-checked="false" aria-label="凌波丽" title="凌波丽"></button>
+          </div>
+          <div class="theme-caption">主题 · <span id="themeName">深色</span></div>
+          <div class="user-row">
+            <span class="avatar">A</span>
+            <span class="user-name">管理员</span>
+            <button class="btn btn-icon" aria-label="退出登录" title="退出登录"><svg class="icon"><use href="#i-logout" /></svg></button>
+          </div>
+        </div>
+      </aside>
+
+      <main class="main">
+        <div class="page">
+          <div class="proto-bar">
+            <span class="proto-tag">原型</span>
+            <span>新视觉语言 · 中性克制 · 单文件无依赖 · 左下角切换 5 套主题</span>
+          </div>
+
+          <header class="page-header">
+            <div>
+              <h1 class="page-title">概览</h1>
+              <p class="page-desc">网关运行状态一览，每 30 秒自动刷新</p>
+            </div>
+            <div class="page-actions">
+              <span class="meta">最后更新 12:03:21</span>
+              <button class="btn btn-icon" aria-label="刷新" title="刷新"><svg class="icon"><use href="#i-refresh" /></svg></button>
+              <button class="btn btn-primary" id="newUp"><svg class="icon"><use href="#i-plus" /></svg>新建上游</button>
+            </div>
+          </header>
+
+          <section class="kpi-grid" id="kpis"></section>
+
+          <section class="grid-2">
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title-wrap">
+                  <span class="card-title">每日 Token 用量</span>
+                  <span class="card-meta">输入 + 输出，叠加成功率</span>
+                </div>
+                <div class="seg" id="rangeSeg">
+                  <button data-range="7">7 天</button>
+                  <button data-range="30" class="on">30 天</button>
+                  <button data-range="90">90 天</button>
+                </div>
+              </div>
+              <div class="card-body">
+                <div class="legend">
+                  <span><i style="background: var(--chart-1)"></i>输入</span>
+                  <span><i style="background: var(--chart-2)"></i>输出</span>
+                  <span><i class="ln" style="background: var(--ok)"></i>成功率</span>
+                </div>
+                <div class="chart" id="chart"></div>
+              </div>
+            </div>
+
+            <div class="card">
+              <div class="card-head">
+                <div class="card-title-wrap">
+                  <span class="card-title">本月模型用量 Top</span>
+                  <span class="card-meta">按 Token</span>
+                </div>
+              </div>
+              <div class="card-body"><div class="rank" id="ranks"></div></div>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-head toolbar">
+              <div class="toolbar-left">
+                <span class="card-title">上游</span>
+                <span class="card-meta" id="upCount"></span>
+                <div class="search">
+                  <svg class="icon"><use href="#i-search" /></svg>
+                  <input class="input" id="q" placeholder="搜索名称、地址或格式" aria-label="搜索上游" />
+                </div>
+                <div class="seg" id="statusSeg">
+                  <button data-status="all" class="on">全部</button>
+                  <button data-status="on">启用中</button>
+                  <button data-status="off">已禁用</button>
+                  <button data-status="expired">已过期</button>
+                </div>
+              </div>
+              <div class="toolbar-right">
+                <div class="bulk" id="bulk" hidden>
+                  <span id="bulkCount"></span>
+                  <button class="btn btn-sm" data-act="bulk-disable">批量禁用</button>
+                  <button class="btn btn-sm btn-danger" data-act="bulk-delete">删除</button>
+                </div>
+                <button class="btn btn-secondary" data-act="import">导入</button>
+                <button class="btn btn-secondary" data-act="export">导出</button>
+                <button class="btn btn-primary" data-act="new"><svg class="icon"><use href="#i-plus" /></svg>新建上游</button>
+              </div>
+            </div>
+            <div class="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th class="col-check"><input type="checkbox" class="cb" id="checkAll" aria-label="全选" /></th>
+                    <th>上游</th>
+                    <th>格式</th>
+                    <th>模型</th>
+                    <th>今日 Token</th>
+                    <th>本月 Token</th>
+                    <th>状态</th>
+                    <th class="col-actions">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="upBody"></tbody>
+              </table>
+            </div>
+          </section>
+
+          <section class="card">
+            <div class="card-head">
+              <div class="card-title-wrap">
+                <span class="card-title">设计令牌</span>
+                <span class="card-meta">所有主题共用同一套派生公式，只换基础色</span>
+              </div>
+            </div>
+            <div class="card-body tokens">
+              <div class="token-group">
+                <div class="token-label">强调 / 语义</div>
+                <div class="swatches">
+                  <span class="chip" style="--c: var(--accent)">强调</span>
+                  <span class="chip" style="--c: var(--ok)">成功</span>
+                  <span class="chip" style="--c: var(--warn)">警告</span>
+                  <span class="chip" style="--c: var(--err)">错误</span>
+                  <span class="chip" style="--c: var(--info)">信息</span>
+                </div>
+              </div>
+              <div class="token-group">
+                <div class="token-label">图表色板</div>
+                <div class="swatches">
+                  <span class="chip" style="--c: var(--chart-1)">1</span>
+                  <span class="chip" style="--c: var(--chart-2)">2</span>
+                  <span class="chip" style="--c: var(--chart-3)">3</span>
+                  <span class="chip" style="--c: var(--chart-4)">4</span>
+                  <span class="chip" style="--c: var(--chart-5)">5</span>
+                  <span class="chip" style="--c: var(--chart-6)">6</span>
+                  <span class="chip" style="--c: var(--chart-7)">7</span>
+                  <span class="chip" style="--c: var(--chart-8)">8</span>
+                </div>
+              </div>
+              <div class="token-group">
+                <div class="token-label">表面 / 描边 / 文字</div>
+                <div class="swatches">
+                  <span class="chip" style="--c: var(--bg)">背景</span>
+                  <span class="chip" style="--c: var(--bg-elevated)">卡片</span>
+                  <span class="chip" style="--c: var(--bg-subtle)">次级</span>
+                  <span class="chip" style="--c: var(--border-strong)">描边</span>
+                  <span class="chip" style="--c: var(--text-1)">文字 1</span>
+                  <span class="chip" style="--c: var(--text-3)">文字 3</span>
+                </div>
+              </div>
+              <div class="token-group">
+                <div class="token-label">字号</div>
+                <div class="type-scale">
+                  <span style="font-size: 24px; font-weight: 600; letter-spacing: -0.02em">24 指标</span>
+                  <span style="font-size: 20px; font-weight: 600; letter-spacing: -0.02em">20 页标题</span>
+                  <span style="font-size: 14px; font-weight: 600">14 弹窗标题</span>
+                  <span style="font-size: 13px">13 正文</span>
+                  <span style="font-size: 12px; color: var(--text-3)">12 次要</span>
+                  <span style="font-size: 11px; color: var(--text-4)">11 标签</span>
+                </div>
+              </div>
+              <div class="token-group">
+                <div class="token-label">圆角</div>
+                <div class="radii">
+                  <i style="border-radius: 6px">6</i>
+                  <i style="border-radius: 8px">8</i>
+                  <i style="border-radius: 10px">10</i>
+                  <i style="border-radius: 14px">14</i>
+                </div>
+              </div>
+              <div class="token-group">
+                <div class="token-label">控件高度</div>
+                <div class="radii">
+                  <i style="width: 56px; border-radius: 8px">28</i>
+                  <i style="width: 56px; border-radius: 8px">32</i>
+                  <i style="width: 56px; border-radius: 8px">36</i>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </main>
+    </div>
+
+    <div class="modal-backdrop" id="modal" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+        <div class="modal-head">
+          <span class="modal-title" id="modalTitle">新建上游</span>
+          <button class="btn btn-icon btn-sm" data-act="close" aria-label="关闭"><svg class="icon"><use href="#i-close" /></svg></button>
+        </div>
+        <div class="modal-body">
+          <div class="field">
+            <label for="fName">名称</label>
+            <input class="input" id="fName" placeholder="如：deepseek" />
+            <span class="hint">用于 upstream-name/model-name 里的上游名</span>
+          </div>
+          <div class="field">
+            <label for="fUrl">Base URL</label>
+            <input class="input mono" id="fUrl" placeholder="https://api.deepseek.com" />
+          </div>
+          <div class="form-row">
+            <div class="field">
+              <label for="fFmt">格式</label>
+              <select class="select" id="fFmt">
+                <option>openai</option>
+                <option>anthropic</option>
+                <option>responses</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="fKey">API Key</label>
+              <input class="input mono" id="fKey" type="password" placeholder="sk-..." />
+            </div>
+          </div>
+          <div class="form-row">
+            <div class="field">
+              <label for="fDay">每日 Token 上限</label>
+              <input class="input mono" id="fDay" placeholder="0 = 不限" />
+            </div>
+            <div class="field">
+              <label for="fMonth">每月 Token 上限</label>
+              <input class="input mono" id="fMonth" placeholder="0 = 不限" />
+            </div>
+          </div>
+          <div class="switch-row">
+            <div>
+              <div style="font-size: 13px; color: var(--text-1)">创建后立即启用</div>
+              <div class="hint">禁用后模型与绑定保留，重新启用即可恢复</div>
+            </div>
+            <label class="switch"><input type="checkbox" checked /><i></i></label>
+          </div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn btn-secondary" data-act="close">取消</button>
+          <button class="btn btn-primary" data-act="create">创建</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast" role="status"></div>
+
+    <script>
+      (function () {
+        'use strict';
+
+        var THEME_NAMES = { dark: '深色', light: '浅色', 'eva-01': '初号机', 'eva-02': '明日香', 'eva-00': '凌波丽' };
+        var STATUS = {
+          on: ['ok', '启用中'],
+          warn: ['warn', '启用中 · 额度将尽'],
+          off: ['', '已禁用'],
+          expired: ['err', '已过期'],
+        };
+
+        var UPSTREAMS = [
+          { id: 1, name: 'deepseek', url: 'https://api.deepseek.com', fmt: 'openai', models: 6, day: 1284000, dayLimit: 5000000, month: 31200000, monthLimit: 120000000, status: 'on' },
+          { id: 2, name: 'anthropic', url: 'https://api.anthropic.com', fmt: 'anthropic', models: 9, day: 862000, dayLimit: 3000000, month: 20400000, monthLimit: 80000000, status: 'on' },
+          { id: 3, name: 'kimi-coding', url: 'https://api.kimi.com', fmt: 'openai', models: 2, day: 410000, dayLimit: 500000, month: 9800000, monthLimit: 10000000, status: 'warn' },
+          { id: 4, name: 'stepfun', url: 'https://api.stepfun.com', fmt: 'openai', models: 4, day: 96000, dayLimit: 2000000, month: 1200000, monthLimit: 60000000, status: 'on' },
+          { id: 5, name: 'openai-legacy', url: 'https://api.openai.com', fmt: 'openai', models: 12, day: 0, dayLimit: 0, month: 0, monthLimit: 0, status: 'off' },
+          { id: 6, name: 'zhipu', url: 'https://open.bigmodel.cn', fmt: 'openai', models: 5, day: 0, dayLimit: 1000000, month: 0, monthLimit: 30000000, status: 'expired' },
+        ];
+
+        var KPIS = [
+          { label: '今日 Token', value: '1.28M', sub: '今日请求 3,412 次', delta: '+12.4%', dir: 'up', spark: [0.42, 0.5, 0.46, 0.58, 0.55, 0.64, 0.61, 0.72, 0.7, 0.82] },
+          { label: '本月 Token', value: '38.6M', sub: '本月请求 104,220 次', delta: '+4.1%', dir: 'up', spark: [0.3, 0.34, 0.38, 0.41, 0.45, 0.44, 0.5, 0.54, 0.58, 0.62] },
+          { label: '今日成功率', value: '99.2%', sub: '成功 3,385 · 失败 27', delta: '−0.3%', dir: 'down', spark: [0.92, 0.94, 0.93, 0.95, 0.9, 0.94, 0.96, 0.93, 0.95, 0.94] },
+          { label: '累计 Token', value: '412.7M', sub: '累计请求 1,204,331 次', delta: '', dir: '', spark: [0.1, 0.18, 0.26, 0.33, 0.42, 0.5, 0.58, 0.67, 0.76, 0.86] },
+        ];
+
+        var RANKS = [
+          { name: 'deepseek/deepseek-chat', tokens: 18400000, req: 51200, rate: 99.4 },
+          { name: 'anthropic/claude-sonnet-4', tokens: 14200000, req: 22100, rate: 99.8 },
+          { name: 'kimi-coding/kimi-k2', tokens: 9800000, req: 30400, rate: 98.1 },
+          { name: 'deepseek/deepseek-reasoner', tokens: 6100000, req: 9800, rate: 99.6 },
+          { name: 'stepfun/step-2', tokens: 1200000, req: 2100, rate: 97.9 },
+        ];
+
+        var state = { theme: 'dark', range: 30, query: '', status: 'all', selected: {}, chart: [] };
+
+        function $(sel, root) { return (root || document).querySelector(sel); }
+        function $$(sel, root) { return Array.prototype.slice.call((root || document).querySelectorAll(sel)); }
+
+        function fmtInt(n) { return Math.round(n).toLocaleString('en-US'); }
+        function fmtCompact(n) {
+          if (n >= 1e9) return trim(n / 1e9, 2) + 'B';
+          if (n >= 1e6) return trim(n / 1e6, 2) + 'M';
+          if (n >= 1e3) return trim(n / 1e3, 1) + 'K';
+          return String(Math.round(n));
+        }
+        function trim(v, d) { return v.toFixed(d).replace(/\.?0+$/, ''); }
+
+        /* ---------- 主题 ---------- */
+        function setTheme(id) {
+          state.theme = id;
+          document.documentElement.setAttribute('data-theme', id);
+          $$('.sw').forEach(function (b) {
+            var on = b.getAttribute('data-theme') === id;
+            b.classList.toggle('on', on);
+            b.setAttribute('aria-checked', on ? 'true' : 'false');
+          });
+          $('#themeName').textContent = THEME_NAMES[id];
+        }
+
+        /* ---------- 指标卡 ---------- */
+        function sparkPath(vals) {
+          var n = vals.length, w = 64, h = 22, pad = 2;
+          var pts = vals.map(function (v, i) {
+            var x = (i / (n - 1)) * (w - pad * 2) + pad;
+            var y = h - pad - v * (h - pad * 2);
+            return x.toFixed(1) + ' ' + y.toFixed(1);
+          });
+          return 'M' + pts.join('L');
+        }
+        function renderKpis() {
+          $('#kpis').innerHTML = KPIS.map(function (k) {
+            var delta = k.delta ? '<span class="delta ' + k.dir + '">' + k.delta + '</span>' : '';
+            return (
+              '<div class="card kpi">' +
+              '<div class="kpi-label"><span>' + k.label + '</span>' +
+              '<svg class="kpi-spark" viewBox="0 0 64 22" aria-hidden="true"><path d="' + sparkPath(k.spark) + '" /></svg></div>' +
+              '<div class="kpi-value">' + k.value + '</div>' +
+              '<div class="kpi-sub">' + delta + '<span>' + k.sub + '</span></div>' +
+              '</div>'
+            );
+          }).join('');
+        }
+
+        /* ---------- 图表 ---------- */
+        function genChart(n) {
+          var out = [];
+          var seed = 7 + n * 13;
+          function rnd() { seed = (seed * 1664525 + 1013904223) % 4294967296; return seed / 4294967296; }
+          var today = new Date();
+          for (var i = n - 1; i >= 0; i--) {
+            var d = new Date(today.getTime() - i * 86400000);
+            var base = 1150000 + Math.sin((n - i) / 3.3) * 240000 + rnd() * 420000;
+            var rate = 98.7 + Math.sin((n - i) / 2.6) * 0.6 + rnd() * 0.35 - (rnd() > 0.93 ? 1.1 : 0);
+            out.push({
+              label: (d.getMonth() + 1) + '/' + d.getDate(),
+              inTok: Math.round(base * 0.62),
+              outTok: Math.round(base * 0.38),
+              rate: Math.max(96, Math.min(100, rate)),
+            });
+          }
+          return out;
+        }
+        function niceStep(max, target) {
+          if (max <= 0) return 1;
+          var rough = max / target;
+          var pow = Math.pow(10, Math.floor(Math.log10(rough)));
+          var ms = [1, 2, 2.5, 5, 10];
+          for (var i = 0; i < ms.length; i++) if (ms[i] * pow >= rough) return ms[i] * pow;
+          return 10 * pow;
+        }
+        function tipRow(name, val, color, cls) {
+          var dot = color ? '<i class="tip-dot" style="background:' + color + '"></i>' : '';
+          return '<div class="tip-row ' + (cls || '') + '"><span class="tip-name">' + dot + name + '</span><span class="tip-val mono">' + val + '</span></div>';
+        }
+        function renderChart() {
+          var data = state.chart;
+          var wrap = $('#chart');
+          var W = wrap.clientWidth || 640, H = 220;
+          var padL = 46, padR = 44, padT = 12, padB = 26;
+          var plotW = Math.max(10, W - padL - padR), plotH = H - padT - padB;
+          var totals = data.map(function (d) { return d.inTok + d.outTok; });
+          var maxTotal = Math.max.apply(null, totals.concat([1]));
+          var step = niceStep(maxTotal, 4);
+          var yMax = Math.max(step, Math.ceil(maxTotal / step) * step);
+          var slotW = plotW / data.length;
+          var barW = Math.max(2, Math.min(18, slotW * 0.6));
+          var rateMin = 96;
+          function y(v) { return padT + plotH - (v / yMax) * plotH; }
+          function ry(v) { return padT + plotH - ((v - rateMin) / (100 - rateMin)) * plotH; }
+          var labelEvery = Math.max(1, Math.ceil(data.length / Math.max(1, Math.floor(plotW / 56))));
+
+          var s = '<svg width="' + W + '" height="' + H + '" role="img" aria-label="每日 Token 用量与成功率">';
+          for (var t = 0; t <= yMax + 1e-9; t += step) {
+            s += '<line class="grid" x1="' + padL + '" x2="' + (W - padR) + '" y1="' + y(t) + '" y2="' + y(t) + '" />';
+            s += '<text class="tick" x="' + (padL - 8) + '" y="' + (y(t) + 3.5) + '" text-anchor="end">' + fmtCompact(t) + '</text>';
+          }
+          [rateMin, (rateMin + 100) / 2, 100].forEach(function (v) {
+            s += '<text class="tick" x="' + (W - padR + 8) + '" y="' + (ry(v) + 3.5) + '">' + v + '%</text>';
+          });
+          var pts = [];
+          data.forEach(function (d, i) {
+            var x = padL + slotW * i + (slotW - barW) / 2;
+            var hIn = (d.inTok / yMax) * plotH, hOut = (d.outTok / yMax) * plotH;
+            s += '<g class="day" data-i="' + i + '">';
+            s += '<rect class="cbar b1" x="' + x + '" y="' + y(d.inTok) + '" width="' + barW + '" height="' + hIn + '" />';
+            s += '<rect class="cbar b2" x="' + x + '" y="' + y(d.inTok + d.outTok) + '" width="' + barW + '" height="' + hOut + '" rx="2" />';
+            s += '</g>';
+            if (i % labelEvery === 0) {
+              s += '<text class="tick" x="' + (x + barW / 2) + '" y="' + (H - 8) + '" text-anchor="middle">' + d.label + '</text>';
+            }
+            pts.push((padL + slotW * i + slotW / 2) + ' ' + ry(d.rate));
+          });
+          s += '<path class="line" d="M' + pts.join('L') + '" />';
+          s += '<line class="guide" id="guide" x1="0" x2="0" y1="' + padT + '" y2="' + (padT + plotH) + '" visibility="hidden" />';
+          s += '</svg>';
+          wrap.innerHTML = s + '<div class="tip" id="chartTip" hidden></div>';
+
+          var guide = $('#guide');
+          var tip = $('#chartTip');
+          var days = $$('.day', wrap);
+          wrap.onmousemove = function (e) {
+            var rect = wrap.getBoundingClientRect();
+            var mx = e.clientX - rect.left;
+            if (mx < padL || mx > W - padR) { leave(); return; }
+            var i = Math.min(data.length - 1, Math.max(0, Math.floor((mx - padL) / slotW)));
+            var d = data[i];
+            wrap.classList.add('dim');
+            days.forEach(function (g) { g.classList.toggle('hot', g.getAttribute('data-i') === String(i)); });
+            var cx = padL + slotW * i + slotW / 2;
+            guide.setAttribute('x1', cx);
+            guide.setAttribute('x2', cx);
+            guide.setAttribute('visibility', 'visible');
+            tip.innerHTML =
+              '<div class="tip-title">' + d.label + '</div>' +
+              tipRow('输入', fmtCompact(d.inTok), 'var(--chart-1)') +
+              tipRow('输出', fmtCompact(d.outTok), 'var(--chart-2)') +
+              tipRow('合计', fmtCompact(d.inTok + d.outTok), null, 'total') +
+              tipRow('成功率', d.rate.toFixed(1) + '%', 'var(--ok)');
+            tip.hidden = false;
+            var flip = cx > W * 0.62;
+            tip.style.left = flip ? '' : (cx + 12) + 'px';
+            tip.style.right = flip ? (W - cx + 12) + 'px' : '';
+            tip.style.top = (padT + 8) + 'px';
+          };
+          function leave() {
+            wrap.classList.remove('dim');
+            days.forEach(function (g) { g.classList.remove('hot'); });
+            guide.setAttribute('visibility', 'hidden');
+            tip.hidden = true;
+          }
+          wrap.onmouseleave = leave;
+        }
+
+        /* ---------- 排行 ---------- */
+        function renderRanks() {
+          var max = RANKS[0].tokens;
+          $('#ranks').innerHTML = RANKS.map(function (r) {
+            var pct = Math.max(2, Math.round((r.tokens / max) * 100));
+            return (
+              '<div class="rank-item">' +
+              '<div class="rank-head"><span class="rank-name mono">' + r.name + '</span><span class="rank-val mono">' + fmtCompact(r.tokens) + '</span></div>' +
+              '<div class="rank-bar"><i style="width:' + pct + '%"></i></div>' +
+              '<div class="rank-sub">请求 ' + fmtInt(r.req) + ' · 成功率 ' + r.rate.toFixed(1) + '%</div>' +
+              '</div>'
+            );
+          }).join('');
+        }
+
+        /* ---------- 表格 ---------- */
+        function quotaHtml(used, limit) {
+          if (!limit) return '<span class="muted">未设上限</span>';
+          var pct = Math.min(100, Math.round((used / limit) * 100));
+          var cls = pct >= 100 ? 'err' : pct >= 85 ? 'warn' : '';
+          return (
+            '<div class="quota-text"><span class="mono">' + fmtCompact(used) + '</span><span class="quota-limit mono"> / ' + fmtCompact(limit) + '</span></div>' +
+            '<div class="bar ' + cls + '"><i style="width:' + pct + '%"></i></div>'
+          );
+        }
+        function statusHtml(u) {
+          var s = STATUS[u.status];
+          return '<span class="status"><i class="dot ' + s[0] + '"></i>' + s[1] + '</span>';
+        }
+        function rowHtml(u) {
+          var sel = !!state.selected[u.id];
+          return (
+            '<tr class="' + (sel ? 'selected' : '') + '" data-id="' + u.id + '">' +
+            '<td class="col-check"><input type="checkbox" class="cb" data-act="check" ' + (sel ? 'checked' : '') + ' aria-label="选择 ' + u.name + '" /></td>' +
+            '<td><div class="cell-name">' + u.name + '</div><div class="cell-sub mono">' + u.url + '</div></td>' +
+            '<td><span class="tag">' + u.fmt + '</span></td>' +
+            '<td><span class="mono">' + u.models + '</span> <span class="muted">个</span></td>' +
+            '<td>' + quotaHtml(u.day, u.dayLimit) + '</td>' +
+            '<td>' + quotaHtml(u.month, u.monthLimit) + '</td>' +
+            '<td>' + statusHtml(u) + '</td>' +
+            '<td class="col-actions">' +
+            '<button class="btn btn-sm" data-act="edit">编辑</button>' +
+            '<button class="btn btn-sm btn-icon" data-act="more" aria-label="更多操作"><svg class="icon"><use href="#i-more" /></svg></button>' +
+            '</td></tr>'
+          );
+        }
+        function visibleRows() {
+          return UPSTREAMS.filter(function (u) {
+            if (state.status !== 'all') {
+              var key = u.status === 'warn' ? 'on' : u.status;
+              if (key !== state.status) return false;
+            }
+            if (state.query) {
+              var q = state.query.toLowerCase();
+              var hay = (u.name + ' ' + u.url + ' ' + u.fmt).toLowerCase();
+              if (hay.indexOf(q) < 0) return false;
+            }
+            return true;
+          });
+        }
+        function renderTable() {
+          var rows = visibleRows();
+          var body = $('#upBody');
+          if (!rows.length) {
+            body.innerHTML = '<tr><td colspan="8"><div class="empty"><div class="empty-title">没有匹配的上游</div><div class="empty-sub">换个筛选条件，或新建一个上游</div></div></td></tr>';
+          } else {
+            body.innerHTML = rows.map(rowHtml).join('');
+          }
+          $('#upCount').textContent = rows.length + ' 个上游';
+          updateBulk();
+        }
+        function updateBulk() {
+          var ids = Object.keys(state.selected).filter(function (k) { return state.selected[k]; });
+          var bar = $('#bulk');
+          bar.hidden = ids.length === 0;
+          $('#bulkCount').textContent = '已选 ' + ids.length + ' 项';
+          var boxes = $$('#upBody input.cb');
+          var head = $('#checkAll');
+          var checked = boxes.filter(function (c) { return c.checked; }).length;
+          head.checked = boxes.length > 0 && checked === boxes.length;
+          head.indeterminate = !head.checked && checked > 0;
+        }
+
+        /* ---------- 提示与弹窗 ---------- */
+        function toast(msg) {
+          var t = $('#toast');
+          t.textContent = msg;
+          t.classList.add('show');
+          clearTimeout(toast._timer);
+          toast._timer = setTimeout(function () { t.classList.remove('show'); }, 1800);
+        }
+        function openModal() { $('#modal').hidden = false; $('#fName').focus(); }
+        function closeModal() { $('#modal').hidden = true; }
+
+        /* ---------- 事件 ---------- */
+        $('#themes').addEventListener('click', function (e) {
+          var b = e.target.closest('.sw');
+          if (b) setTheme(b.getAttribute('data-theme'));
+        });
+        $('#nav').addEventListener('click', function (e) {
+          var a = e.target.closest('.nav-item');
+          if (!a) return;
+          e.preventDefault();
+          $$('.nav-item').forEach(function (n) { n.classList.toggle('active', n === a); });
+          toast('原型只演示「概览」页布局');
+        });
+        $('#rangeSeg').addEventListener('click', function (e) {
+          var b = e.target.closest('button');
+          if (!b) return;
+          state.range = Number(b.getAttribute('data-range'));
+          $$('#rangeSeg button').forEach(function (x) { x.classList.toggle('on', x === b); });
+          state.chart = genChart(state.range);
+          renderChart();
+        });
+        $('#statusSeg').addEventListener('click', function (e) {
+          var b = e.target.closest('button');
+          if (!b) return;
+          state.status = b.getAttribute('data-status');
+          $$('#statusSeg button').forEach(function (x) { x.classList.toggle('on', x === b); });
+          renderTable();
+        });
+        $('#q').addEventListener('input', function (e) {
+          state.query = e.target.value.trim();
+          renderTable();
+        });
+        $('#upBody').addEventListener('click', function (e) {
+          var btn = e.target.closest('[data-act]');
+          if (!btn) return;
+          var act = btn.getAttribute('data-act');
+          var tr = btn.closest('tr');
+          var id = tr ? Number(tr.getAttribute('data-id')) : 0;
+          if (act === 'check') {
+            state.selected[id] = btn.checked;
+            tr.classList.toggle('selected', btn.checked);
+            updateBulk();
+          } else if (act === 'edit') {
+            openModal();
+          } else if (act === 'more') {
+            toast('原型未实现「更多」菜单');
+          }
+        });
+        $('#checkAll').addEventListener('change', function (e) {
+          var on = e.target.checked;
+          visibleRows().forEach(function (u) { state.selected[u.id] = on; });
+          renderTable();
+        });
+        $('.toolbar-right').addEventListener('click', function (e) {
+          var b = e.target.closest('[data-act]');
+          if (!b) return;
+          var act = b.getAttribute('data-act');
+          if (act === 'new') openModal();
+          else if (act === 'bulk-disable' || act === 'bulk-delete') {
+            Object.keys(state.selected).forEach(function (k) { state.selected[k] = false; });
+            renderTable();
+            toast('原型：批量操作不落库');
+          } else toast('原型：' + (act === 'import' ? '导入' : '导出') + '未实现');
+        });
+        $('#newUp').addEventListener('click', openModal);
+        $('#modal').addEventListener('click', function (e) {
+          if (e.target === $('#modal')) { closeModal(); return; }
+          var b = e.target.closest('[data-act]');
+          if (!b) return;
+          if (b.getAttribute('data-act') === 'close') closeModal();
+          else { closeModal(); toast('原型：创建不落库'); }
+        });
+        document.addEventListener('keydown', function (e) {
+          if (e.key === 'Escape' && !$('#modal').hidden) closeModal();
+        });
+        var resizeTimer;
+        window.addEventListener('resize', function () {
+          clearTimeout(resizeTimer);
+          resizeTimer = setTimeout(renderChart, 120);
+        });
+
+        /* ---------- 启动 ---------- */
+        setTheme('dark');
+        renderKpis();
+        renderRanks();
+        renderTable();
+        state.chart = genChart(state.range);
+        renderChart();
+      })();
+    </script>
+  </body>
+</html>

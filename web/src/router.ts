@@ -20,54 +20,34 @@ const router = createRouter({
         { path: 'conversations', name: 'conversations', component: () => import('@/views/Conversations.vue') },
       ],
     },
+    // 旧的 /glass 液态玻璃套件已合并为单一皮肤：历史书签与深链重定向到对应页面，
+    // 而不是 404（query 原样带过去）。
+    { path: '/glass', redirect: '/' },
     {
-      // 液态玻璃风格页面套件：与经典版共用同一套视图（@/views），仅多一层
-      // GlassShell 皮肤壳（嵌套主题 provider + 玻璃背景），视觉差异全部由
-      // glass.css 的 .glass-root 变量覆盖吸收
-      path: '/glass',
-      component: () => import('@/themes/glass/GlassShell.vue'),
-      children: [
-        { path: 'login', name: 'glass-login', component: () => import('@/views/Login.vue') },
-        {
-          path: '',
-          component: () => import('@/views/Layout.vue'),
-          children: [
-            { path: '', redirect: '/glass/dashboard' },
-            { path: 'dashboard', name: 'glass-dashboard', component: () => import('@/views/Dashboard.vue') },
-            { path: 'upstreams', name: 'glass-upstreams', component: () => import('@/views/Upstreams.vue') },
-            { path: 'aliases', name: 'glass-aliases', component: () => import('@/views/Aliases.vue') },
-            { path: 'keys', name: 'glass-keys', component: () => import('@/views/Keys.vue') },
-            { path: 'usage', name: 'glass-usage', component: () => import('@/views/Usage.vue') },
-            { path: 'monitoring', name: 'glass-monitoring', component: () => import('@/views/Monitoring.vue') },
-            { path: 'bills', name: 'glass-bills', component: () => import('@/views/Bills.vue') },
-            { path: 'conversations', name: 'glass-conversations', component: () => import('@/views/Conversations.vue') },
-          ],
-        },
-      ],
+      path: '/glass/:pathMatch(.*)*',
+      redirect: (to) => ({
+        path: '/' + (to.params.pathMatch as string[]).join('/'),
+        query: to.query,
+      }),
     },
   ],
 })
 
-router.beforeEach((to, _from) => {
+router.beforeEach((to) => {
   // Session cookie is HttpOnly, so JS cannot read it; use a localStorage flag
   // set on login as a UI hint. Real auth is still enforced by the API (401).
   const hasSession = localStorage.getItem('authed') === '1'
-  const isGlass = to.path.startsWith('/glass')
-  const loginName = isGlass ? 'glass-login' : 'login'
-  const homeName = isGlass ? 'glass-dashboard' : 'dashboard'
-  if (to.name !== loginName && !hasSession) {
+  if (to.name !== 'login' && !hasSession) {
     // 深链（含 query/hash）不能丢：带上 ?redirect= 让登录后回到用户本来要去的
-    // 页面。目标是本主题落地页时不必带——主题根路径在守卫之前就被重定向规则
-    // 解析成了 dashboard，带上只会让 URL 变脏。
-    const homePath = isGlass ? '/glass/dashboard' : '/dashboard'
-    const rootPath = isGlass ? '/glass' : '/'
-    if (to.fullPath === homePath || to.fullPath === rootPath) {
-      return { name: loginName }
+    // 页面。目标是落地页时不必带——根路径在守卫之前就被重定向规则解析成了
+    // dashboard，带上只会让 URL 变脏。
+    if (to.fullPath === '/dashboard' || to.fullPath === '/') {
+      return { name: 'login' }
     }
-    return { name: loginName, query: { redirect: to.fullPath } }
+    return { name: 'login', query: { redirect: to.fullPath } }
   }
-  if (to.name === loginName && hasSession) {
-    return { name: homeName }
+  if (to.name === 'login' && hasSession) {
+    return { name: 'dashboard' }
   }
 })
 
@@ -86,9 +66,7 @@ router.onError((error) => {
   }
 })
 
-router.afterEach((to) => {
-  // 玻璃套件的浮层（Modal/Popover/Message 等 teleport 到 body）靠 body.glass-mode 加毛玻璃
-  document.body.classList.toggle('glass-mode', to.path.startsWith('/glass'))
+router.afterEach(() => {
   sessionStorage.removeItem('reloaded-on-import-fail')
 })
 

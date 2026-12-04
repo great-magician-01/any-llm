@@ -1,20 +1,13 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
+import { ref } from 'vue'
 import client from '@/api/client'
 import BrandMark from '@/components/BrandMark.vue'
 import ThemePicker from '@/components/ThemePicker.vue'
 import { useLoginRedirect } from '@/composables/useLoginRedirect'
 import { errText } from '@/utils/errText'
-import { isGlassPath, suitePath, switchSuite } from '@/utils/suite'
 
-const router = useRouter()
-const route = useRoute()
-/** 一套视图服务两套 URL 树：装饰光球只在经典版显示（玻璃版背景由 GlassShell 提供） */
-const isGlass = computed(() => isGlassPath(route.path))
-/** 深链被守卫弹到登录页时会带 ?redirect=，登录后跳回原目标而不是一律回首页；
-    无深链时回到本套件的概览页（玻璃侧 /glass/ 经守卫重定向到 /glass/dashboard） */
-const goAfterLogin = useLoginRedirect(suitePath(route.path, '/'))
+/** 深链被守卫弹到登录页时会带 ?redirect=，登录后跳回原目标；无深链时回概览页 */
+const goAfterLogin = useLoginRedirect('/')
 const password = ref('')
 const loading = ref(false)
 const error = ref('')
@@ -39,193 +32,81 @@ async function login() {
 
 <template>
   <div class="login-page">
-    <template v-if="!isGlass">
-      <div class="orb orb-1"></div>
-      <div class="orb orb-2"></div>
-      <div class="grid-overlay"></div>
-    </template>
-
     <div class="login-card">
-      <div class="logo-glow">
-        <BrandMark :size="52" />
-      </div>
-      <h1 class="title text-grad">any-llm</h1>
-      <p class="subtitle">统一 LLM 网关 · 管理后台</p>
+      <BrandMark :size="44" />
+      <h1 class="login-title">any-llm</h1>
+      <p class="login-sub">统一 LLM 网关 · 管理后台</p>
       <n-input
         v-model:value="password"
         type="password"
         size="large"
         placeholder="管理员密码"
         show-password-on="click"
-        style="width: 100%"
+        class="login-input"
         @keyup.enter="login"
       />
-      <n-button
-        type="primary"
-        size="large"
-        :loading="loading"
-        block
-        class="login-btn"
-        @click="login"
-      >
+      <n-button type="primary" size="large" block :loading="loading" class="login-btn" @click="login">
         进入控制台
       </n-button>
       <n-alert v-if="error" type="error" :bordered="false" class="login-alert">
         {{ error }}
       </n-alert>
-      <p class="foot">OpenAI / Anthropic 兼容 · 多上游聚合</p>
-      <div class="login-extra">
-        <ThemePicker />
-        <button class="switch-link" @click="router.push(switchSuite(route.fullPath))">{{ isGlass ? '切换到经典版' : '切换到液态玻璃版' }}</button>
-      </div>
+      <p class="login-foot">OpenAI / Anthropic 兼容 · 多上游聚合</p>
+      <ThemePicker class="login-theme" />
     </div>
   </div>
 </template>
 
 <style scoped>
+/* 登录页：纯色背景 + 一张描边卡片，没有光球、网格与渐变 */
 .login-page {
-  position: relative;
-  min-height: 100vh;
   display: flex;
   align-items: center;
   justify-content: center;
+  min-height: 100vh;
   padding: 24px;
-  overflow: hidden;
   background: var(--bg);
 }
-.orb {
-  position: absolute;
-  border-radius: 50%;
-  filter: blur(90px);
-  opacity: 0.5;
-  animation: drift 14s ease-in-out infinite alternate;
-}
-.orb-1 {
-  width: 480px;
-  height: 480px;
-  top: -160px;
-  right: -80px;
-  background: radial-gradient(circle, color-mix(in srgb, var(--brand) 55%, transparent), transparent 65%);
-}
-.orb-2 {
-  width: 420px;
-  height: 420px;
-  bottom: -140px;
-  left: -100px;
-  background: radial-gradient(circle, color-mix(in srgb, var(--brand-2) 40%, transparent), transparent 65%);
-  animation-delay: -7s;
-}
-/* 浅色主题：光球收着点，白底上原来的值太脏（网格深色线在 style.css 的 light 块） */
-:root[data-theme='light'] .orb {
-  opacity: 0.3;
-}
-@keyframes drift {
-  from {
-    transform: translate(0, 0) scale(1);
-  }
-  to {
-    transform: translate(-40px, 40px) scale(1.12);
-  }
-}
-.grid-overlay {
-  position: absolute;
-  inset: 0;
-  /* 网格纹理走变量：默认细方格，浅色主题换深色线，EVA 机体主题换 NERV 蜂窝
-     （取值都在 style.css 的对应主题块里） */
-  background-image: var(--grid-image);
-  background-size: var(--grid-size, 44px 44px);
-  mask-image: radial-gradient(ellipse 70% 60% at 50% 45%, #000 30%, transparent 75%);
-  -webkit-mask-image: radial-gradient(ellipse 70% 60% at 50% 45%, #000 30%, transparent 75%);
-}
 .login-card {
-  position: relative;
-  width: 380px;
-  padding: 44px 38px 30px;
-  /* 表面变量化：classic 不透明暗卡（浅色值在 style.css 的 light 块），
-     玻璃套件在 glass.css 的 .glass-root 上换成液态材质 */
-  background: var(--login-card-bg);
-  border: 1px solid var(--login-card-border);
-  border-radius: var(--login-card-radius);
-  box-shadow: var(--login-card-shadow);
-  backdrop-filter: var(--login-card-blur);
-  -webkit-backdrop-filter: var(--login-card-blur);
   display: flex;
   flex-direction: column;
   align-items: center;
+  width: min(360px, 100%);
+  padding: 36px 32px 24px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--r-xl);
+  box-shadow: var(--shadow-pop);
 }
-.login-card::before {
-  content: '';
-  position: absolute;
-  top: 0;
-  left: 24px;
-  right: 24px;
-  height: 1px;
-  background: linear-gradient(
-    90deg,
-    transparent,
-    color-mix(in srgb, var(--brand) 70%, transparent),
-    color-mix(in srgb, var(--brand-2) 70%, transparent),
-    transparent
-  );
-}
-.logo-glow {
-  padding: 6px;
-  border-radius: 20px;
-  animation: pulse 3.5s ease-in-out infinite;
-}
-@keyframes pulse {
-  0%,
-  100% {
-    filter: drop-shadow(0 0 10px color-mix(in srgb, var(--brand) 35%, transparent));
-  }
-  50% {
-    filter: drop-shadow(0 0 22px color-mix(in srgb, var(--brand-2) 50%, transparent));
-  }
-}
-.title {
+.login-title {
   margin: 16px 0 0;
-  font-size: 24px;
-  font-weight: 700;
-  letter-spacing: 0.01em;
+  font-size: var(--t-xl);
+  font-weight: 600;
+  color: var(--text-1);
+  letter-spacing: -0.02em;
 }
-.subtitle {
-  margin: 6px 0 28px;
-  font-size: 13px;
+.login-sub {
+  margin: 6px 0 24px;
+  font-size: var(--t-base);
   color: var(--text-3);
-  letter-spacing: 0.04em;
+}
+.login-input {
+  width: 100%;
 }
 .login-btn {
-  margin-top: 16px;
+  margin-top: 12px;
   font-weight: 600;
-  box-shadow: 0 6px 20px color-mix(in srgb, var(--brand) 35%, transparent);
 }
 .login-alert {
-  margin-top: 14px;
+  margin-top: 12px;
+  width: 100%;
 }
-.foot {
-  margin: 26px 0 0;
-  font-size: 11px;
-  letter-spacing: 0.08em;
+.login-foot {
+  margin: 20px 0 0;
+  font-size: var(--t-xs);
   color: var(--text-4);
 }
-.login-extra {
+.login-theme {
   margin-top: 14px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 2px;
-}
-.switch-link {
-  margin-top: 4px;
-  padding: 4px 8px;
-  border: none;
-  background: transparent;
-  color: var(--text-4);
-  font-size: 12px;
-  cursor: pointer;
-  transition: color 0.15s ease;
-}
-.switch-link:hover {
-  color: var(--brand-hover);
 }
 </style>

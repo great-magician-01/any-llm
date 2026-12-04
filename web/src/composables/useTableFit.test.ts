@@ -42,14 +42,16 @@ describe('fitColumns', () => {
     }
   })
 
-  it('操作列的可压缩空间最大：收窄时它让出的宽度最多（按钮换行是第一调节手段）', () => {
+  it('收窄时让出宽度最多的是可压缩空间最大的列（操作列已收纳，不再靠按钮换行）', () => {
     const c = Math.floor((TOTAL_WIDE + TOTAL_MIN) / 2)
     const w = fitColumns(c, UPSTREAM_FIT_COLUMNS)
-    const actionsGive = UPSTREAM_FIT_COLUMNS.find((col) => col.key === 'actions')!.wide - w.actions
+    const maxSpace = Math.max(...UPSTREAM_FIT_COLUMNS.map((col) => col.wide - col.min))
+    const top = UPSTREAM_FIT_COLUMNS.find((col) => col.wide - col.min === maxSpace)!
+    const topGive = top.wide - w[top.key]
     for (const col of UPSTREAM_FIT_COLUMNS) {
-      expect(col.wide - w[col.key], col.key).toBeLessThanOrEqual(actionsGive)
+      expect(col.wide - w[col.key], col.key).toBeLessThanOrEqual(topGive)
     }
-    expect(w.actions).toBeLessThan(440) // 容器一收窄，按钮就开始换行
+    expect(top.key).not.toBe('actions')
   })
 
   it('缺口超过总压缩能力时各列停在下限（比例钳到 1）', () => {

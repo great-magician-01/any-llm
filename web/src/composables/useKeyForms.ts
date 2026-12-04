@@ -3,8 +3,8 @@ import { useMessage } from 'naive-ui'
 import { createKey, updateKey, type ExtKey } from '../api/keys'
 import { errText } from '../utils/errText'
 
-// 两套 UI 皮肤（views/Keys.vue 与 glass/views/GlassKeys.vue）共用的密钥表单
-// 状态与保存逻辑——规则只维护这一份，不要复制回页面。
+// API 密钥页（views/Keys.vue）用的密钥表单状态与保存逻辑——规则只维护这一份，
+// 不要复制回页面。
 
 export interface KeyCreateForm {
   label: string
