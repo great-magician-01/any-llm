@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { effectScope, nextTick, ref } from 'vue'
-import { fitColumns, fitScrollX, useContainerWidth, UPSTREAM_FIT_COLUMNS, KEYS_FIT_COLUMNS } from './useTableFit'
+import { fitColumns, fitScrollX, useContainerWidth, KEYS_FIT_COLUMNS } from './useTableFit'
 
 /**
  * useTableFit 的行为契约：
@@ -11,8 +11,8 @@ import { fitColumns, fitScrollX, useContainerWidth, UPSTREAM_FIT_COLUMNS, KEYS_F
  *     量不出布局（happy-dom）时保持 0，视图按理想宽度渲染；scope 停止即解绑
  */
 
-const TOTAL_WIDE = UPSTREAM_FIT_COLUMNS.reduce((s, c) => s + c.wide, 0)
-const TOTAL_MIN = UPSTREAM_FIT_COLUMNS.reduce((s, c) => s + c.min, 0)
+const TOTAL_WIDE = KEYS_FIT_COLUMNS.reduce((s, c) => s + c.wide, 0)
+const TOTAL_MIN = KEYS_FIT_COLUMNS.reduce((s, c) => s + c.min, 0)
 
 function sum(w: Record<string, number>) {
   return Object.values(w).reduce((a, b) => a + b, 0)
@@ -21,22 +21,22 @@ function sum(w: Record<string, number>) {
 describe('fitColumns', () => {
   it('容器宽度未知（0 / 负数）时全部取理想宽度', () => {
     for (const c of [0, -100]) {
-      const w = fitColumns(c, UPSTREAM_FIT_COLUMNS)
-      for (const col of UPSTREAM_FIT_COLUMNS) expect(w[col.key]).toBe(col.wide)
+      const w = fitColumns(c, KEYS_FIT_COLUMNS)
+      for (const col of KEYS_FIT_COLUMNS) expect(w[col.key]).toBe(col.wide)
     }
   })
 
   it('容器足够宽时全部取理想宽度', () => {
-    const w = fitColumns(TOTAL_WIDE + 500, UPSTREAM_FIT_COLUMNS)
-    for (const col of UPSTREAM_FIT_COLUMNS) expect(w[col.key]).toBe(col.wide)
+    const w = fitColumns(TOTAL_WIDE + 500, KEYS_FIT_COLUMNS)
+    for (const col of KEYS_FIT_COLUMNS) expect(w[col.key]).toBe(col.wide)
     expect(sum(w)).toBe(TOTAL_WIDE)
   })
 
   it('中间档：总和不超过容器宽，每列夹在 [min, wide] 之间', () => {
     const c = Math.floor((TOTAL_WIDE + TOTAL_MIN) / 2)
-    const w = fitColumns(c, UPSTREAM_FIT_COLUMNS)
+    const w = fitColumns(c, KEYS_FIT_COLUMNS)
     expect(sum(w)).toBeLessThanOrEqual(c)
-    for (const col of UPSTREAM_FIT_COLUMNS) {
+    for (const col of KEYS_FIT_COLUMNS) {
       expect(w[col.key], col.key).toBeGreaterThanOrEqual(col.min)
       expect(w[col.key], col.key).toBeLessThanOrEqual(col.wide)
     }
@@ -44,26 +44,26 @@ describe('fitColumns', () => {
 
   it('收窄时让出宽度最多的是可压缩空间最大的列（操作列已收纳，不再靠按钮换行）', () => {
     const c = Math.floor((TOTAL_WIDE + TOTAL_MIN) / 2)
-    const w = fitColumns(c, UPSTREAM_FIT_COLUMNS)
-    const maxSpace = Math.max(...UPSTREAM_FIT_COLUMNS.map((col) => col.wide - col.min))
-    const top = UPSTREAM_FIT_COLUMNS.find((col) => col.wide - col.min === maxSpace)!
+    const w = fitColumns(c, KEYS_FIT_COLUMNS)
+    const maxSpace = Math.max(...KEYS_FIT_COLUMNS.map((col) => col.wide - col.min))
+    const top = KEYS_FIT_COLUMNS.find((col) => col.wide - col.min === maxSpace)!
     const topGive = top.wide - w[top.key]
-    for (const col of UPSTREAM_FIT_COLUMNS) {
+    for (const col of KEYS_FIT_COLUMNS) {
       expect(col.wide - w[col.key], col.key).toBeLessThanOrEqual(topGive)
     }
     expect(top.key).not.toBe('actions')
   })
 
   it('缺口超过总压缩能力时各列停在下限（比例钳到 1）', () => {
-    const w = fitColumns(TOTAL_MIN - 300, UPSTREAM_FIT_COLUMNS)
-    for (const col of UPSTREAM_FIT_COLUMNS) expect(w[col.key]).toBe(col.min)
+    const w = fitColumns(TOTAL_MIN - 300, KEYS_FIT_COLUMNS)
+    for (const col of KEYS_FIT_COLUMNS) expect(w[col.key]).toBe(col.min)
   })
 
   it('容器越窄列宽不增（单调，拖动窗口不会来回跳）', () => {
-    let prev = fitColumns(TOTAL_WIDE, UPSTREAM_FIT_COLUMNS)
+    let prev = fitColumns(TOTAL_WIDE, KEYS_FIT_COLUMNS)
     for (let c = TOTAL_WIDE - 1; c >= TOTAL_MIN; c -= 137) {
-      const w = fitColumns(c, UPSTREAM_FIT_COLUMNS)
-      for (const col of UPSTREAM_FIT_COLUMNS) {
+      const w = fitColumns(c, KEYS_FIT_COLUMNS)
+      for (const col of KEYS_FIT_COLUMNS) {
         expect(w[col.key], `${col.key}@${c}`).toBeLessThanOrEqual(prev[col.key])
       }
       prev = w
@@ -74,12 +74,12 @@ describe('fitColumns', () => {
 describe('fitScrollX', () => {
   it('永不超过容器宽度——不出横向滚动条的不变量，覆盖手机到宽屏', () => {
     for (const c of [320, 375, 640, 900, TOTAL_MIN, 1200, 1486, TOTAL_WIDE - 1, TOTAL_WIDE, 2500]) {
-      expect(fitScrollX(fitColumns(c, UPSTREAM_FIT_COLUMNS), c), `container=${c}`).toBeLessThanOrEqual(c)
+      expect(fitScrollX(fitColumns(c, KEYS_FIT_COLUMNS), c), `container=${c}`).toBeLessThanOrEqual(c)
     }
   })
 
   it('容器宽度未知（<= 0）时退化为列宽总和', () => {
-    const w = fitColumns(0, UPSTREAM_FIT_COLUMNS)
+    const w = fitColumns(0, KEYS_FIT_COLUMNS)
     expect(fitScrollX(w, 0)).toBe(sum(w))
   })
 })

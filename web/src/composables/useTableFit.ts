@@ -1,11 +1,11 @@
 import { onScopeDispose, readonly, ref, watch, type Ref } from 'vue'
 
 /**
- * 宽表格页面的连续自适应（上游管理与 API 密钥页共用）。
+ * 宽表格页面的连续自适应（API 密钥页使用；上游管理已改为卡片栅格，不再需要）。
  *
  * 旧方案是「宽/窄」两档：视口窄于 1400px 才把操作列从 440 收到 250。但布局
  * 内容区上限约 1486px（侧栏 228 + .page max-width 1600 + padding + 卡片内边距），
- * 而列宽总和（UPSTREAM_FIT_COLUMNS 的 wide 之和）大于它——任何屏幕下表格都比
+ * 而列宽总和（KEYS_FIT_COLUMNS 的 wide 之和）大于它——任何屏幕下表格都比
  * 容器宽，横向滚动条常驻，两档断点根本救不回来。
  *
  * 现在的做法：用 ResizeObserver 量出表格容器的实际宽度，每列从理想宽度（wide）
@@ -25,31 +25,6 @@ export interface FitColumn {
   wide: number
   min: number
 }
-
-/**
- * 上游列表的列宽规格。min 的取值依据：
- *   - expand：展开箭头不可压缩
- *   - 文本列（名称/备注/地址）：有 ellipsis + tooltip，压到下限只是截断更多
- *   - expiry：「2026-10-20 21:59:53」压不下时日期与时间折成两行（span 可换行）
- *   - format：下限按「anthropic」标签的实际宽度定
- *   - actions：「编辑 + 更多」两个 small 按钮一行约需 132；下限 96 只留「更多」
- */
-export const UPSTREAM_FIT_COLUMNS: readonly FitColumn[] = [
-  { key: 'expand', wide: 40, min: 40 },
-  { key: 'name', wide: 130, min: 88 },
-  { key: 'remark', wide: 150, min: 72 },
-  { key: 'tag', wide: 92, min: 72 },
-  { key: 'status', wide: 80, min: 60 },
-  { key: 'expiry', wide: 150, min: 110 },
-  { key: 'baseUrl', wide: 180, min: 120 },
-  { key: 'format', wide: 110, min: 92 },
-  { key: 'modelCount', wide: 80, min: 60 },
-  { key: 'balance', wide: 180, min: 140 },
-  { key: 'dailyLimit', wide: 120, min: 84 },
-  { key: 'monthlyLimit', wide: 120, min: 84 },
-  { key: 'maxConcurrent', wide: 100, min: 72 },
-  { key: 'actions', wide: 132, min: 96 },
-]
 
 /**
  * API 密钥页的列宽规格。min 的取值依据：
