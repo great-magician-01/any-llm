@@ -2,7 +2,7 @@
  * 「上游管理」页的组件测试（本仓库第一个真实页面测试）。
  *
  * 断言只落在两件事上：
- *   1. 用户看到什么（渲染出来的行、警告/错误文案、确认框）；
+ *   1. 用户看到什么（渲染出来的卡片、警告/错误文案、确认框）；
  *   2. 页面发出了什么请求（method + url + params/body——走真实 axios，假后端只换 adapter）。
  *
  * 守的业务规则见每个 it 上方的注释。
@@ -10,9 +10,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import Upstreams from './Upstreams.vue'
 import { createApiMock, type ApiMock } from '@/test/apiMock'
-import { attachFile, bodyHas, bodyText, clickButton, fillInput, flush, inputByLabel, mountPage } from '@/test/ui'
+import { attachFile, bodyHas, bodyText, buttonsIn, clickButton, fillInput, flush, inputByLabel, mountPage } from '@/test/ui'
 import { lastMessage, messageCalls, messagesOf, resetMessages } from '@/test/naiveMessage'
-import type { Upstream } from '@/api/upstreams'
+import type { Upstream, UpstreamModel } from '@/api/upstreams'
+import type { BalanceSnapshot } from '@/api/balances'
 
 // useMessage 换成本地记录器：断言「页面弹给用户的那句话」，不必去 DOM 里捞 message 浮层。
 // 其余 naive-ui 导出保持原样，组件照常真实渲染。
@@ -41,10 +42,35 @@ function upstream(over: Partial<Upstream> = {}): Upstream {
   }
 }
 
+function model(name: string, over: Partial<UpstreamModel> = {}): UpstreamModel {
+  return {
+    id: 11,
+    upstream_id: 1,
+    model_name: name,
+    manual: false,
+    context_length: 128000,
+    max_output_length: 8192,
+    multimodal: false,
+    ...over,
+  }
+}
+
+function snapshot(over: Partial<BalanceSnapshot> = {}): BalanceSnapshot {
+  return {
+    id: 1,
+    upstream_id: 1,
+    upstream_name: 'deepseek',
+    vendor: 'deepseek',
+    payload: { kind: 'balance', is_available: true, balances: [{ currency: 'CNY', total: '128.45', granted: '0', topped_up: '128.45' }] },
+    created_at: '2030-01-02T03:04:05+08:00',
+    ...over,
+  }
+}
+
 /** 本页共用的基础路由：列表 + 余额快照 + 开页自动刷新余额 */
-function baseRoutes(api: ApiMock, list: Upstream[] = [upstream()]) {
+function baseRoutes(api: ApiMock, list: Upstream[] = [upstream()], balances: BalanceSnapshot[] = []) {
   api.on('get', '/upstreams', { data: { data: list } })
-  api.on('get', '/balances', { data: { data: [] } })
+  api.on('get', '/balances', { data: { data: balances } })
   api.on('post', '/balances', { data: { data: [] } })
 }
 
@@ -66,9 +92,14 @@ afterEach(() => {
  * 打开页面并等首屏请求落地。
  * setup 在挂载前执行——追加的路由必须排在基础路由之后、首屏请求之前登记，
  * 否则 mock 的顺序消费会被首屏那次请求抢走。
+ *
+ * 同一用例里再次 open()（重新拉列表再操作）会先卸载上一次挂载：两套页面同时
+ * 留在 body 里的话，按文案/类名取到的「第一个」元素会落到旧页面上。
  */
-async function open(list: Upstream[] = [upstream()], setup?: (mock: ApiMock) => void) {
-  baseRoutes(api, list)
+async function open(list: Upstream[] = [upstream()], setup?: (mock: ApiMock) => void, balances: BalanceSnapshot[] = []) {
+  wrapper?.unmount()
+  wrapper = null
+  baseRoutes(api, list, balances)
   setup?.(api)
   wrapper = mountPage(Upstreams)
   await flush()
@@ -89,12 +120,15 @@ async function pickConfigFile(content: string): Promise<void> {
 }
 
 /**
- * 操作列收纳成「编辑 + 更多」后，行内动作都收在下拉里。下拉项不是 <button>
- * （naive 渲染成 div.n-dropdown-option，点击处理挂在 .n-dropdown-option-body
- * 上），所以这里先点「更多」再按文案点选项。
+ * 卡片头部的「更多」是纯图标按钮（aria-label 才是它的名字），动作都收在下拉里。
+ * 下拉项不是 <button>（naive 渲染成 div.n-dropdown-option，点击处理挂在
+ * .n-dropdown-option-body 上），所以这里先点「更多」再按文案点选项。
  */
 async function clickMoreItem(label: string): Promise<void> {
-  await clickButton('更多')
+  const more = document.querySelector('button[aria-label="更多操作"]') as HTMLButtonElement | null
+  if (!more) throw new Error('卡片上没有「更多操作」按钮')
+  more.click()
+  await flush()
   const items = Array.from(document.body.querySelectorAll('.n-dropdown-option'))
   const item = items.find(el => (el.textContent ?? '').replace(/\s+/g, '') === label)
   if (!item) {
@@ -106,9 +140,35 @@ async function clickMoreItem(label: string): Promise<void> {
   await flush()
 }
 
+/** 第一张上游卡片 */
+function card(): HTMLElement {
+  const el = document.querySelector('.up-card')
+  if (!el) throw new Error('页面上没有上游卡片')
+  return el as HTMLElement
+}
+
+/** 展开后的卡内模型面板 */
+function modelPanel(): HTMLElement {
+  const el = document.querySelector('.up-models')
+  if (!el) throw new Error('模型面板没有展开')
+  return el as HTMLElement
+}
+
+/** 在指定容器里按可见文案点按钮（模型面板的「添加」与弹窗的「添加」文案相同） */
+async function clickIn(root: ParentNode, label: string): Promise<void> {
+  const want = label.replace(/\s+/g, '')
+  const btn = buttonsIn(root).find((b) => (b.textContent ?? '').replace(/\s+/g, '') === want)
+  if (!btn) {
+    const texts = buttonsIn(root).map((b) => (b.textContent ?? '').replace(/\s+/g, '')).filter(Boolean)
+    throw new Error(`容器内未找到按钮「${label}」，当前按钮：${texts.join(' | ')}`)
+  }
+  btn.click()
+  await flush()
+}
+
 describe('Upstreams 页', () => {
   // 规则：列表默认只查「启用中」，开页即加载余额快照并静默刷新一轮厂商余额
-  it('打开页面按「启用中」档位查询，并把上游渲染进表格', async () => {
+  it('打开页面按「启用中」档位查询，并把上游渲染成卡片', async () => {
     await open()
 
     // 列表口径：只查启用中的（Dashboard/Keys 才用全量）
@@ -117,7 +177,7 @@ describe('Upstreams 页', () => {
     // 余额快照与「开页静默刷新」都发生在首屏
     expect(api.callsTo('get', '/balances')).toHaveLength(1)
     expect(api.callsTo('post', '/balances')).toHaveLength(1)
-    // 用户看到行
+    // 用户看到卡片
     expect(bodyText()).toContain('deepseek')
     expect(bodyText()).toContain('https://api.deepseek.com')
   })
@@ -243,7 +303,7 @@ describe('Upstreams 页', () => {
       mock.on('get', '/upstreams', { data: { data: [] } })
     })
 
-    const sw = document.querySelector('.n-switch') as HTMLElement
+    const sw = card().querySelector('.n-switch') as HTMLElement
     expect(sw).toBeTruthy()
     sw.click()
     await flush()
@@ -264,13 +324,13 @@ describe('Upstreams 页', () => {
     await open()
     api.on('put', '/upstreams/1', { status: 500, data: { error: '禁用失败：数据库不可用' } })
 
-    const sw = document.querySelector('.n-switch') as HTMLElement
+    const sw = card().querySelector('.n-switch') as HTMLElement
     sw.click()
     await flush()
 
     expect(messageCalls.some((c) => c.level === 'error' && c.text.includes('禁用失败：数据库不可用'))).toBe(true)
     // 开关仍是「开」
-    expect(document.querySelector('.n-switch')?.getAttribute('aria-checked')).toBe('true')
+    expect(card().querySelector('.n-switch')?.getAttribute('aria-checked')).toBe('true')
   })
 
   // 规则：删除必须经过二次确认；确认后 DELETE 该行并刷新列表
@@ -438,5 +498,196 @@ describe('Upstreams 页', () => {
     const puts = api.callsTo('put', '/upstreams/1')
     expect(puts[puts.length - 1].data.tag).toBe('relay')
     expect(messagesOf('success')).toContain('已保存')
+  })
+
+  // 规则：卡片要摆出原表格每一列的信息——名称、备注、标记、地址、主格式与附加端点、
+  // 有效期、日/月/并发上限、模型数；模型数取列表接口的 model_count（不是展开后才
+  // 加载的明细长度）
+  it('卡片渲染：原表格各列信息齐全，模型数取 model_count', async () => {
+    const expires = new Date(2030, 0, 2, 3, 4, 5).toISOString()
+    await open([upstream({
+      remark: '主力渠道',
+      extra_endpoints: [{ format: 'anthropic', base_url: 'https://api.deepseek.com/anthropic' }],
+      expires_at: expires,
+      daily_token_limit: 5000000,
+      monthly_token_limit: 0,
+      max_concurrent: 0,
+      model_count: 7,
+    })])
+
+    const text = (card().textContent ?? '').replace(/\s+/g, '')
+    expect(text).toContain('deepseek')
+    expect(text).toContain('主力渠道')
+    expect(text).toContain('官方')
+    expect(text).toContain('https://api.deepseek.com')
+    expect(text).toContain('openai')
+    expect(text).toContain('+anthropic')
+    // 有效期显示到分钟，完整时间挂在 title 上
+    expect(text).toContain('2030-01-0203:04')
+    expect(card().querySelector('.m-val.sm')?.getAttribute('title')).toBe('2030-01-02 03:04:05')
+    expect(text).toContain('5,000,000')
+    expect(text).toContain('不限')
+    expect(text).toContain('模型7')
+    // 附加端点 chip 的 title 指向该端点自己的地址（不是主端点）
+    expect(card().querySelector('.chip.extra')?.getAttribute('title')).toContain('https://api.deepseek.com/anthropic')
+  })
+
+  // 规则：没有余额快照的上游显示占位而不是空白；余额区整块可点，打开历史弹窗
+  it('余额区：无快照显示占位；点击打开余额/额度历史', async () => {
+    await open([upstream()], (mock) => {
+      mock.on('get', '/upstreams/1/balances', { data: { data: [], total: 0 } })
+    })
+    expect(card().textContent).toContain('暂无快照')
+
+    ;(card().querySelector('.up-bal') as HTMLElement).click()
+    await flush()
+
+    expect(api.callsTo('get', '/upstreams/1/balances')).toHaveLength(1)
+    expect(bodyHas('余额/额度历史：deepseek')).toBe(true)
+  })
+
+  // 规则：额度型快照按 5h / 周 / 月 三格展示已用百分比与重置时间；厂商本次没返回的
+  // 窗口留占位（避免「只剩周用量」看起来像 bug）；≥80% 的窗口用警告色
+  it('余额区：额度型快照展示三格窗口，缺省窗口留占位', async () => {
+    await open([upstream()], undefined, [snapshot({
+      vendor: 'kimi-coding',
+      payload: {
+        kind: 'quota',
+        windows: [
+          { id: 'weekly', used_percent: '91', reset_at: '2030-01-02T03:04:05+08:00' },
+          { id: 'monthly', used_percent: '40' },
+        ],
+      },
+    })])
+
+    const cells = Array.from(card().querySelectorAll('.q'))
+    const texts = cells.map(el => (el.textContent ?? '').replace(/\s+/g, ''))
+    expect(texts).toHaveLength(3)
+    expect(texts[0]).toBe('5h—本次未返回')
+    expect(texts[1]).toContain('周91%')
+    expect(texts[2]).toBe('月40%')
+    expect(cells[1].querySelector('.quota-bar')?.classList.contains('warn')).toBe(true)
+    expect(cells[2].querySelector('.quota-bar')?.classList.contains('warn')).toBe(false)
+  })
+
+  // 规则：模型明细按需加载——点「模型」展开面板时才 GET 一次；收起再展开不重复请求
+  it('模型面板：首次展开才加载模型明细，收起再展开不重复请求', async () => {
+    await open([upstream({ model_count: 3 })], (mock) => {
+      mock.on('get', '/upstreams/1/models', {
+        data: {
+          data: [
+            model('deepseek-chat'),
+            model('deepseek-vl', { id: 12, manual: true, multimodal: true, context_length: 64000 }),
+          ],
+        },
+      })
+    })
+
+    // 未展开：不请求明细，底部计数仍是列表接口的 model_count
+    expect(api.callsTo('get', '/upstreams/1/models')).toHaveLength(0)
+    expect(bodyText()).toContain('模型3')
+    expect(document.querySelector('.up-models')).toBeNull()
+
+    await clickButton('模型 3')
+
+    expect(api.callsTo('get', '/upstreams/1/models')).toHaveLength(1)
+    const tags = Array.from(modelPanel().querySelectorAll('.mtag')).map(el => (el.textContent ?? '').replace(/\s+/g, ''))
+    expect(tags[0]).toBe('deepseek-chat128k/8k')
+    expect(tags[1]).toBe('deepseek-vl手动多模态64k/8k')
+
+    await clickButton('模型 3')
+    expect(document.querySelector('.up-models')).toBeNull()
+    await clickButton('模型 3')
+    expect(api.callsTo('get', '/upstreams/1/models')).toHaveLength(1)
+  })
+
+  // 规则：手动添加模型把面板表单里的参数原样提交；成功后才清空模型名输入并刷新明细与列表
+  it('模型面板：添加模型成功 → 提交参数、清空输入、刷新明细与列表', async () => {
+    await open([upstream({ model_count: 1 })], (mock) => {
+      mock.on('get', '/upstreams/1/models', { data: { data: [] } })
+      mock.on('post', '/upstreams/1/models', { data: {} })
+    })
+    await clickButton('模型 1')
+    const name = () => modelPanel().querySelector('input[placeholder="模型名，如 gpt-4o"]') as HTMLInputElement
+    await fillInput(name(), ' gpt-4o ')
+    const listsBefore = api.callsTo('get', '/upstreams').length
+    const modelsBefore = api.callsTo('get', '/upstreams/1/models').length
+
+    await clickIn(modelPanel(), '添加')
+
+    const posts = api.callsTo('post', '/upstreams/1/models')
+    expect(posts).toHaveLength(1)
+    // 名称去掉首尾空白；上下文/输出长度用面板默认值，多模态默认关
+    expect(posts[0].data).toEqual({ model_name: 'gpt-4o', context_length: 1000000, max_output_length: 200000, multimodal: false })
+    expect(name().value).toBe('')
+    expect(api.callsTo('get', '/upstreams/1/models').length).toBe(modelsBefore + 1)
+    expect(api.callsTo('get', '/upstreams').length).toBe(listsBefore + 1)
+  })
+
+  // 规则：添加失败（如重名 409）必须把错误摆出来，且保留已输入的模型名方便重试
+  it('模型面板：添加模型失败 → 提示服务端错误并保留输入', async () => {
+    await open([upstream({ model_count: 1 })], (mock) => {
+      mock.on('get', '/upstreams/1/models', { data: { data: [] } })
+      mock.on('post', '/upstreams/1/models', { status: 409, data: { error: '模型已存在' } })
+    })
+    await clickButton('模型 1')
+    const name = () => modelPanel().querySelector('input[placeholder="模型名，如 gpt-4o"]') as HTMLInputElement
+    await fillInput(name(), 'gpt-4o')
+    const listsBefore = api.callsTo('get', '/upstreams').length
+
+    await clickIn(modelPanel(), '添加')
+
+    expect(messagesOf('error').join('|')).toContain('添加模型失败：模型已存在')
+    expect(name().value).toBe('gpt-4o')
+    expect(api.callsTo('get', '/upstreams').length).toBe(listsBefore)
+  })
+
+  // 规则：点标签本体打开配置弹窗，保存走 PUT；点标签上的关闭按钮删除模型，走 DELETE
+  it('模型面板：配置模型走 PUT；删除模型走 DELETE', async () => {
+    await open([upstream({ model_count: 2 })], (mock) => {
+      mock.on('get', '/upstreams/1/models', { data: { data: [model('deepseek-chat'), model('deepseek-reasoner', { id: 12 })] } })
+      mock.on('put', '/upstreams/1/models/12', { data: {} })
+      mock.on('delete', '/upstreams/1/models/11', { data: {} })
+    })
+    await clickButton('模型 2')
+
+    // 配置：点第二个标签 → 弹窗回填该模型 → 保存
+    ;(modelPanel().querySelectorAll('.mtag')[1] as HTMLElement).click()
+    await flush()
+    expect(bodyHas('配置模型：deepseek-reasoner')).toBe(true)
+    await clickButton('保存')
+
+    const puts = api.callsTo('put', '/upstreams/1/models/12')
+    expect(puts).toHaveLength(1)
+    expect(puts[0].data).toEqual({ context_length: 128000, max_output_length: 8192, multimodal: false })
+    expect(messagesOf('success')).toContain('已保存')
+
+    // 删除：点第一个标签的关闭按钮
+    ;(modelPanel().querySelector('.mtag .n-tag__close') as HTMLElement).click()
+    await flush()
+    expect(api.callsTo('delete', '/upstreams/1/models/11')).toHaveLength(1)
+  })
+
+  // 规则：面板里的「拉取模型」触发上游拉取；面板展开着时拉完要重载该上游的明细
+  it('模型面板：拉取模型 → 触发拉取并重载明细', async () => {
+    await open([upstream({ model_count: 1 })], (mock) => {
+      mock.on('get', '/upstreams/1/models', { data: { data: [model('deepseek-chat')] } })
+      mock.on('post', '/upstreams/1/fetch-models', { data: { models: ['deepseek-chat', 'deepseek-reasoner'] } })
+    })
+    await clickButton('模型 1')
+    const before = api.callsTo('get', '/upstreams/1/models').length
+
+    await clickIn(modelPanel(), '拉取模型')
+
+    expect(api.callsTo('post', '/upstreams/1/fetch-models')).toHaveLength(1)
+    expect(api.callsTo('get', '/upstreams/1/models').length).toBe(before + 1)
+    expect(messagesOf('success')).toContain('已拉取并更新模型列表')
+  })
+
+  // 规则：列表为空时给出空态与引导（而不是一片空白）
+  it('列表为空：显示空态与添加引导', async () => {
+    await open([])
+    expect(bodyHas('暂无上游')).toBe(true)
+    expect(bodyHas('点击「添加上游」接入第一个 LLM 服务')).toBe(true)
   })
 })
