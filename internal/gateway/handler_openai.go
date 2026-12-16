@@ -28,8 +28,8 @@ func logConcurrencySkip(msg string, i int, t *store.AliasTarget) {
 }
 
 // dispatch 按候选链依次尝试调用上游。直连路由是单候选的特例；别名路由可含
-// 多个候选，调用失败（网络错误 / 上游错误状态）自动故障转移到下一个候选。
-// 每个候选的成败都各自记一条 usage（PG 下各归档一条对话记录）。
+// 多个候选，可重试失败先在原候选上退避重试，耗尽后故障转移到下一个候选。
+// 每次实际调用的成败都各自记一条 usage（PG 下各归档一条对话记录）。
 //
 // 故障冷却：别名链中的非末尾候选发生可缓存失败（failureCacheable）后进入
 // 60 秒冷却，期间被直接跳过（见 failure_cache.go），冷却期后首个请求充当探测。
@@ -104,7 +104,8 @@ func (g *Gateway) dispatch(w http.ResponseWriter, r *http.Request, inFormat stri
 		return
 	}
 
-	// 非流式：按序尝试，任一候选成功即返回；全部失败回最后一个错误。
+	// 非流式：按序尝试候选；网络错误、429 和 5xx 先在原候选上按固定退避
+	// 重试，耗尽后才转移到下一个候选。全部失败回最后一个真实上游错误。
 	// 只有后面仍有候选可转移时才应用故障冷却；最后一个候选始终实际调用，
 	// 使单候选直连和别名链末尾都能拿到真实上游错误。冷却跳过不发上游调用、
 	// 不记 usage，避免故障上游在每个请求上都被重打一遍。
@@ -119,56 +120,70 @@ func (g *Gateway) dispatch(w http.ResponseWriter, r *http.Request, inFormat stri
 			logFailureSkip("candidate skipped: upstream in failure cooldown", i, t)
 			continue
 		}
-		release, ok := g.conc.tryAcquire(t.Upstream)
-		if !ok {
-			// 并发已达上限的候选直接跳过（未发起上游调用，不记 usage），
-			// 故障转移到下一候选；全部候选都满则在循环后统一回 429。
-			busy++
-			logConcurrencySkip("candidate skipped: upstream concurrency limit reached", i, t)
-			continue
-		}
 		irReq.Model = t.ModelName
 		eu := effectiveUpstream(t.Upstream, inFormat)
-		rec := g.newConvCtx(r, key, eu, t.ModelName, inFormat, reqIRJSON, false, body, conv)
-		callStart := time.Now()
-		result, err := g.client.Call(r.Context(), eu, irReq, r.Header)
-		// 非流式 Call 返回时上游响应体已完整读取，立即释放并发槽。
-		release()
-		callDur := time.Since(callStart)
-		if err != nil {
-			// mark 内部 failureCacheable 已排除随客户端断开冒出的
-			// context.Canceled，调用方主动终止不会把候选打进冷却。
-			g.fail.mark(t, err, time.Now(), coolable(i, len(targets)))
-			failure := usageFailureFromError(err)
-			if r.Context().Err() != nil {
-				failure.body = "client disconnected before upstream call returned: " + failure.body
+		for attempt := 0; ; attempt++ {
+			release, ok := g.conc.tryAcquire(t.Upstream)
+			if !ok {
+				// 并发已满按候选只计一次；重试等待期间不持有槽位，重新获取失败
+				// 时沿用原有候选跳过/最终 429 规则，且未发起调用不记 usage。
+				busy++
+				logConcurrencySkip("candidate skipped: upstream concurrency limit reached", i, t)
+				break
 			}
-			g.recordUsage(key, eu, t.ModelName, inFormat, translate.Usage{}, false, callDur, "error", failure)
-			rec.finish("error", translate.Usage{}, nil)
-			// 客户端已断开：结果无人消费，后续候选的调用也只会立即失败——
-			// 终止转移（与流式 clientGone 同口径），错误帧也不必写。
-			if r.Context().Err() != nil {
-				logger.Info("client gone before upstream call returned, aborting failover",
-					"alias_candidate", i, "upstream", t.Upstream.Name, "model", t.ModelName)
-				return
+			rec := g.newConvCtx(r, key, eu, t.ModelName, inFormat, reqIRJSON, false, body, conv)
+			callStart := time.Now()
+			result, err := g.client.Call(r.Context(), eu, irReq, r.Header)
+			// 非流式 Call 返回时上游响应体已完整读取，立即释放并发槽。
+			release()
+			callDur := time.Since(callStart)
+			if err != nil {
+				// mark 内部 failureCacheable 已排除随客户端断开冒出的
+				// context.Canceled，调用方主动终止不会把候选打进冷却。
+				g.fail.mark(t, err, time.Now(), coolable(i, len(targets)))
+				failure := usageFailureFromError(err)
+				if r.Context().Err() != nil {
+					failure.body = "client disconnected before upstream call returned: " + failure.body
+				}
+				g.recordUsage(key, eu, t.ModelName, inFormat, translate.Usage{}, false, callDur, "error", failure)
+				rec.finish("error", translate.Usage{}, nil)
+				lastErr = err
+				// 客户端已断开：结果无人消费，后续重试/候选也只会立即失败。
+				if r.Context().Err() != nil {
+					logger.Info("client gone before upstream call returned, aborting failover",
+						"alias_candidate", i, "upstream", t.Upstream.Name, "model", t.ModelName)
+					return
+				}
+				delay, retry := g.retryDelay(r.Context(), attempt, err)
+				if retry {
+					logger.Warn("candidate call failed, retrying",
+						"alias_candidate", i, "upstream", t.Upstream.Name, "model", t.ModelName,
+						"attempt", attempt+1, "next_attempt", attempt+2, "delay_ms", delay.Milliseconds(), "err", err)
+					if !waitRetryBackoff(r.Context(), delay, nil, nil) {
+						logger.Info("client gone during retry backoff, aborting failover",
+							"alias_candidate", i, "upstream", t.Upstream.Name, "model", t.ModelName)
+						return
+					}
+					// 内层重试不查询 fail.down：首次失败写入的冷却只影响其它新请求，
+					// 不能把当前请求自己的后续重试跳过。
+					continue
+				}
+				if len(targets) > 1 {
+					logger.Warn("candidate call failed, failing over", "alias_candidate", i, "upstream", t.Upstream.Name, "model", t.ModelName, "err", err)
+				}
+				break
 			}
-			if len(targets) > 1 {
-				logger.Warn("candidate call failed, failing over", "alias_candidate", i, "upstream", t.Upstream.Name, "model", t.ModelName, "err", err)
+			g.fail.clear(t)
+			if sess != nil {
+				result.Response.ID = sess.respID
 			}
-			lastErr = err
-			continue
+			g.handleNonStream(w, inFormat, result, key, eu, t.ModelName, sess, rec, callDur)
+			return
 		}
-		g.fail.clear(t)
-		if sess != nil {
-			result.Response.ID = sess.respID
-		}
-		g.handleNonStream(w, inFormat, result, key, eu, t.ModelName, sess, rec, callDur)
-		return
 	}
-	if busy+down == len(targets) {
-		// 最后一个候选从不因冷却跳过，因此这里必然至少有一个候选并发占满
-		// （否则最后一个候选会被实际调用并产生 lastErr）。没有真实上游错误
-		// 可回，回 429 让客户端重试。
+	if lastErr == nil && busy+down == len(targets) {
+		// 只有完全没有真实上游错误时才回合成的并发 429；若首次调用失败、
+		// 后续重试又因并发占满而未发出，仍透传已经发生的真实上游异常。
 		WriteError(w, 429, inFormat, concurrencyLimitMessage, "rate_limit_error")
 		return
 	}
@@ -416,13 +431,11 @@ func (run *streamRun) newPingWriter() func() {
 	}
 }
 
-// firstPhase 从预占成功的候选开始按序尝试，直到某次调用成功建立。期间客户端
-// 只看到 keep-alive 延续；某候选调用失败后转移到下一个候选对客户端透明。一旦
-// 进入事件转发阶段（有内容帧流出）就不再转移。并发已满与处于故障冷却期的
-// 非末尾候选直接跳过（heldIdx 在预占时已过滤一遍，循环内再查是为了覆盖故障
-// 转移到的候选，期间它可能已被并发请求打进冷却）；最后一个候选始终实际调用。
-// 客户端断开时置 clientGone 并返回（上游调用已随请求上下文取消，不计入故障
-// 缓存——断开不是上游的错）。
+// firstPhase 从预占成功的候选开始按序尝试，直到某次调用成功建立。网络错误、
+// 429 和 5xx 先在原候选上按固定退避重试，耗尽后才转移。期间客户端只看到
+// keep-alive；一旦进入事件转发阶段（有内容帧流出）就不再重试或转移。并发已满
+// 与处于故障冷却期的非末尾候选直接跳过；最后一个候选始终实际调用。
+// 客户端断开时置 clientGone 并返回（上游调用随请求上下文取消，不计入故障缓存）。
 func (run *streamRun) firstPhase() {
 	now := time.Now()
 	for i := run.heldIdx; i < len(run.targets); i++ {
@@ -442,41 +455,86 @@ func (run *streamRun) firstPhase() {
 			}
 			release = rel
 		}
-		run.winRelease = release
 		run.irReq.Model = t.ModelName
 		eu := effectiveUpstream(t.Upstream, run.inFormat)
-		run.rec = run.g.newConvCtx(run.r, run.key, eu, t.ModelName, run.inFormat, run.reqIRJSON, true, run.body, run.conv)
-		if run.rec != nil {
-			run.rec.tee = run.tee
-		}
-		callStart := time.Now()
-		res, err, clientGone := run.g.callWithKeepalive(run.r, run.keepalive, run.writePing, eu, run.irReq, run.streamStart)
-		callDur := time.Since(callStart)
-		if clientGone {
-			run.release()
-			run.clientGone = true
-			run.g.recordUsage(run.key, eu, t.ModelName, run.inFormat, translate.Usage{}, true, callDur, "error", usageFailure{body: "client disconnected before upstream call returned"})
-			run.rec.finish("error", translate.Usage{}, nil)
-			logger.Info("completion done",
-				"upstream", t.Upstream.Name, "model", t.ModelName, "stream", true,
-				"input_tokens", 0, "output_tokens", 0, "status", "error", "reason", "client_gone_before_call_done",
-			)
+		for attempt := 0; ; attempt++ {
+			if attempt > 0 {
+				// 失败后的退避等待不持有并发槽；每次重试都重新获取。
+				rel, ok := run.g.conc.tryAcquire(t.Upstream)
+				if !ok {
+					logConcurrencySkip("stream retry skipped: upstream concurrency limit reached", i, t)
+					break
+				}
+				release = rel
+			}
+			run.winRelease = release
+			run.rec = run.g.newConvCtx(run.r, run.key, eu, t.ModelName, run.inFormat, run.reqIRJSON, true, run.body, run.conv)
+			if run.rec != nil {
+				run.rec.tee = run.tee
+			}
+			callStart := time.Now()
+			res, err, clientGone := run.g.callWithKeepalive(run.r, run.keepalive, run.writePing, eu, run.irReq, run.streamStart)
+			callDur := time.Since(callStart)
+			if clientGone {
+				run.release()
+				run.clientGone = true
+				run.g.recordUsage(run.key, eu, t.ModelName, run.inFormat, translate.Usage{}, true, callDur, "error", usageFailure{body: "client disconnected before upstream call returned"})
+				run.rec.finish("error", translate.Usage{}, nil)
+				logger.Info("completion done",
+					"upstream", t.Upstream.Name, "model", t.ModelName, "stream", true,
+					"input_tokens", 0, "output_tokens", 0, "status", "error", "reason", "client_gone_before_call_done",
+				)
+				return
+			}
+			if err != nil {
+				run.release()
+				run.lastErr = err
+				run.g.fail.mark(t, err, time.Now(), coolable(i, len(run.targets)))
+				failure := usageFailureFromError(err)
+				if run.r.Context().Err() != nil {
+					failure.body = "client disconnected before upstream call returned: " + failure.body
+				}
+				run.g.recordUsage(run.key, eu, t.ModelName, run.inFormat, translate.Usage{}, true, callDur, "error", failure)
+				run.rec.finish("error", translate.Usage{}, nil)
+				// 上游错误与客户端断开可能同时就绪；此时不得再重试或故障转移，
+				// 也不能向已经断开的客户端补写全部失败帧。
+				if run.r.Context().Err() != nil {
+					run.clientGone = true
+					logger.Info("client context done before stream retry/failover",
+						"alias_candidate", i, "upstream", t.Upstream.Name, "model", t.ModelName)
+					logger.Info("completion done",
+						"upstream", t.Upstream.Name, "model", t.ModelName, "stream", true,
+						"input_tokens", 0, "output_tokens", 0, "status", "error", "reason", "client_gone_before_call_done",
+					)
+					return
+				}
+				delay, retry := run.g.retryDelay(run.r.Context(), attempt, err)
+				if retry {
+					logger.Warn("stream candidate call failed, retrying",
+						"alias_candidate", i, "upstream", t.Upstream.Name, "model", t.ModelName,
+						"attempt", attempt+1, "next_attempt", attempt+2, "delay_ms", delay.Milliseconds(), "err", err)
+					if !waitRetryBackoff(run.r.Context(), delay, run.keepalive, run.writePing) {
+						run.clientGone = true
+						logger.Info("client context done during retry backoff",
+							"alias_candidate", i, "upstream", t.Upstream.Name, "model", t.ModelName)
+						logger.Info("completion done",
+							"upstream", t.Upstream.Name, "model", t.ModelName, "stream", true,
+							"input_tokens", 0, "output_tokens", 0, "status", "error", "reason", "client_gone_during_retry_backoff",
+						)
+						return
+					}
+					// 与当前请求写入的故障冷却隔离，内层重试始终针对同一候选。
+					continue
+				}
+				if len(run.targets) > 1 {
+					logger.Warn("stream candidate call failed, failing over", "alias_candidate", i, "upstream", t.Upstream.Name, "model", t.ModelName, "err", err)
+				}
+				break
+			}
+			run.g.fail.clear(t)
+			run.result, run.win, run.winEff, run.winStart = res, t, eu, callStart
 			return
 		}
-		if err != nil {
-			run.release()
-			run.lastErr = err
-			run.g.fail.mark(t, err, time.Now(), coolable(i, len(run.targets)))
-			if len(run.targets) > 1 {
-				logger.Warn("stream candidate call failed, failing over", "alias_candidate", i, "upstream", t.Upstream.Name, "model", t.ModelName, "err", err)
-			}
-			run.g.recordUsage(run.key, eu, t.ModelName, run.inFormat, translate.Usage{}, true, callDur, "error", usageFailureFromError(err))
-			run.rec.finish("error", translate.Usage{}, nil)
-			continue
-		}
-		run.g.fail.clear(t)
-		run.result, run.win, run.winEff, run.winStart = res, t, eu, callStart
-		return
 	}
 }
 

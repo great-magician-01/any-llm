@@ -431,7 +431,7 @@ func TestStreamSynthesizesMissingContentBlockStart(t *testing.T) {
 // 空流（SDK 会把它当成「上游正常返回了空内容」，既不重试也不报错）。
 // openai 出站：data: {"error":{"message","type"}}；anthropic/responses 出站：
 // event: error + {"type":"error","error":{...}}。
-// 每个候选各记一条 usage，status=error，stream=true。
+// 每个候选首次调用加 2 次重试各记一条 usage，status=error，stream=true。
 func TestStreamAllCandidatesFailWritesInbandErrorFrame(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -517,8 +517,8 @@ func TestStreamAllCandidatesFailWritesInbandErrorFrame(t *testing.T) {
 			}
 
 			records, total, _ := store.UsageRecordsList(d, 1, 10, "")
-			if total != 2 {
-				t.Fatalf("usage records=%d want 2 (one per attempted candidate)", total)
+			if total != 6 {
+				t.Fatalf("usage records=%d want 6 (three attempts per candidate)", total)
 			}
 			seen := map[string]bool{}
 			for _, r := range records {

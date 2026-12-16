@@ -127,21 +127,21 @@ func TestFailureCacheSkipsFailedCandidateNonStream(t *testing.T) {
 	if w := aliasRequest(t, g, k.Key, body); w.Code != 200 {
 		t.Fatalf("first request status=%d body=%s", w.Code, w.Body.String())
 	}
-	if badHits.Load() != 1 {
-		t.Fatalf("bad upstream hits=%d want 1", badHits.Load())
+	if badHits.Load() != 3 {
+		t.Fatalf("bad upstream hits=%d want 3", badHits.Load())
 	}
 
 	w := aliasRequest(t, g, k.Key, body)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "from-second") {
 		t.Fatalf("second request status=%d body=%s", w.Code, w.Body.String())
 	}
-	if badHits.Load() != 1 {
-		t.Fatalf("cooling candidate was hit again: hits=%d want 1", badHits.Load())
+	if badHits.Load() != 3 {
+		t.Fatalf("cooling candidate was hit again: hits=%d want 3", badHits.Load())
 	}
-	// 第一次 error+ok 两条；第二次冷却跳过不记，仅 ok 一条
+	// 第一次 3 error+ok；第二次冷却跳过不记，仅 ok 一条
 	_, total, _ := store.UsageRecordsList(d, 1, 10, "")
-	if total != 3 {
-		t.Fatalf("usage records=%d want 3 (error+ok, then ok only)", total)
+	if total != 5 {
+		t.Fatalf("usage records=%d want 5 (3 error+ok, then ok only)", total)
 	}
 }
 
@@ -161,8 +161,8 @@ func TestFailureCacheDirectNonStreamReturnsUpstreamError(t *testing.T) {
 			t.Fatalf("request %d status=%d want original 500 upstream error, body=%s", i, w.Code, w.Body.String())
 		}
 	}
-	if badHits.Load() != 2 {
-		t.Fatalf("direct upstream hits=%d want 2 (cooldown must not suppress the only call)", badHits.Load())
+	if badHits.Load() != 6 {
+		t.Fatalf("direct upstream hits=%d want 6 (two requests, each initial call plus two retries)", badHits.Load())
 	}
 }
 
@@ -216,8 +216,8 @@ func TestFailureCacheSkipsFailedCandidateStream(t *testing.T) {
 			t.Fatalf("request %d stream body=%s", i, w.Body.String())
 		}
 	}
-	if badHits.Load() != 1 {
-		t.Fatalf("cooling candidate was hit again: hits=%d want 1", badHits.Load())
+	if badHits.Load() != 3 {
+		t.Fatalf("cooling candidate was hit again: hits=%d want 3", badHits.Load())
 	}
 }
 
@@ -237,8 +237,8 @@ func TestFailureCacheDirectStreamReturnsUpstreamError(t *testing.T) {
 			t.Fatalf("request %d should contain the original in-band upstream error: status=%d body=%s", i, w.Code, w.Body.String())
 		}
 	}
-	if badHits.Load() != 2 {
-		t.Fatalf("direct upstream hits=%d want 2 (cooldown must not suppress the only call)", badHits.Load())
+	if badHits.Load() != 6 {
+		t.Fatalf("direct upstream hits=%d want 6 (two requests, each initial call plus two retries)", badHits.Load())
 	}
 }
 
@@ -263,8 +263,8 @@ func TestFailureCacheAliasStreamReturnsLastUpstreamError(t *testing.T) {
 			t.Fatalf("request %d should contain last candidate's original in-band 429: status=%d body=%s", i, w.Code, w.Body.String())
 		}
 	}
-	if bad1Hits.Load() != 1 || bad2Hits.Load() != 2 {
-		t.Fatalf("upstream hits=(%d, %d), want (1, 2): first cools down, last is always tried", bad1Hits.Load(), bad2Hits.Load())
+	if bad1Hits.Load() != 3 || bad2Hits.Load() != 6 {
+		t.Fatalf("upstream hits=(%d, %d), want (3, 6): first retries then cools down, last retries on every request", bad1Hits.Load(), bad2Hits.Load())
 	}
 }
 
@@ -356,8 +356,8 @@ func TestFailureCacheTailNotMarked(t *testing.T) {
 			t.Fatalf("request %d status=%d want 500", i, w.Code)
 		}
 	}
-	if hits.Load() != 2 {
-		t.Fatalf("upstream hits=%d want 2", hits.Load())
+	if hits.Load() != 6 {
+		t.Fatalf("upstream hits=%d want 6", hits.Load())
 	}
 	if len(g.fail.until) != 0 {
 		t.Fatalf("failure cache entries=%d want 0: tail/direct candidates must not be marked", len(g.fail.until))

@@ -27,6 +27,9 @@ func setupGateway(t *testing.T) (*Gateway, *sql.DB) {
 	}
 	t.Cleanup(func() { d.Close() })
 	g := New(d, nil, nil)
+	// 保留完整重试次数和调用/记录行为，只把 3s/10s 退避缩为零，
+	// 避免所有故障转移与冷却用例在测试里真实等待 13 秒。
+	g.retryDelays = make([]time.Duration, len(defaultRetryDelays))
 	return g, d
 }
 
