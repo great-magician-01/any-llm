@@ -154,7 +154,7 @@ func TestAliasActiveProfileNoFallback(t *testing.T) {
 	}
 }
 
-// 非流式故障转移：首选候选 500，自动切到第二候选成功；每次尝试各记一条 usage。
+// 非流式故障转移：首选候选 500 先重试 2 次，耗尽后切到第二候选；每次尝试各记一条 usage。
 func TestAliasFailoverNonStream(t *testing.T) {
 	bad := failUpstreamServer(t, 500)
 	good := okUpstreamServer(t, "from-second")
@@ -175,8 +175,8 @@ func TestAliasFailoverNonStream(t *testing.T) {
 		t.Fatalf("body=%s", w.Body.String())
 	}
 	records, total, _ := store.UsageRecordsList(d, 1, 10, "")
-	if total != 2 {
-		t.Fatalf("usage records=%d want 2 (error+ok)", total)
+	if total != 4 {
+		t.Fatalf("usage records=%d want 4 (3 error+ok)", total)
 	}
 	var errRec, okRec int
 	for _, r := range records {
@@ -187,12 +187,12 @@ func TestAliasFailoverNonStream(t *testing.T) {
 			okRec++
 		}
 	}
-	if errRec != 1 || okRec != 1 {
+	if errRec != 3 || okRec != 1 {
 		t.Fatalf("records=%+v", records)
 	}
 }
 
-// 流式故障转移：头部 flush 后首选候选失败，客户端透明地收到第二候选的流。
+// 流式故障转移：首选候选失败并重试 2 次后，客户端透明地收到第二候选的流。
 func TestAliasFailoverStream(t *testing.T) {
 	bad := failUpstreamServer(t, 500)
 	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -232,8 +232,8 @@ func TestAliasFailoverStream(t *testing.T) {
 		t.Fatalf("stream contains error frame: %s", w.Body.String())
 	}
 	_, total, _ := store.UsageRecordsList(d, 1, 10, "")
-	if total != 2 {
-		t.Fatalf("usage records=%d want 2", total)
+	if total != 4 {
+		t.Fatalf("usage records=%d want 4", total)
 	}
 }
 
@@ -258,13 +258,13 @@ func TestAliasAllCandidatesFail(t *testing.T) {
 			t.Fatalf("request %d status=%d want last candidate's original 429, body=%s", i, w.Code, w.Body.String())
 		}
 	}
-	if bad1Hits.Load() != 1 || bad2Hits.Load() != 2 {
-		t.Fatalf("upstream hits=(%d, %d), want (1, 2): first cools down, last is always tried", bad1Hits.Load(), bad2Hits.Load())
+	if bad1Hits.Load() != 3 || bad2Hits.Load() != 6 {
+		t.Fatalf("upstream hits=(%d, %d), want (3, 6): first retries then cools down, last retries on every request", bad1Hits.Load(), bad2Hits.Load())
 	}
-	// 第一次 error+error 两条；第二次首选冷却跳过不记，仅末尾 error 一条。
+	// 第一次两候选各 3 条 error；第二次首选冷却跳过，末尾再记 3 条。
 	_, total, _ := store.UsageRecordsList(d, 1, 10, "")
-	if total != 3 {
-		t.Fatalf("usage records=%d want 3 (error+error, then final error only)", total)
+	if total != 9 {
+		t.Fatalf("usage records=%d want 9 (3+3, then final candidate 3)", total)
 	}
 }
 

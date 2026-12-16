@@ -162,8 +162,8 @@ func TestCompletion_UpstreamError(t *testing.T) {
 	}
 
 	records, _, _ := store.UsageRecordsList(d, 1, 10, "")
-	if len(records) != 1 || records[0].Status != "error" {
-		t.Fatalf("records=%+v", records)
+	if len(records) != 3 || records[0].Status != "error" || records[1].Status != "error" || records[2].Status != "error" {
+		t.Fatalf("records=%+v want three failed attempts", records)
 	}
 }
 

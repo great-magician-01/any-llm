@@ -158,8 +158,8 @@ func TestCompletion_Upstream5xxMapsToServerError(t *testing.T) {
 	}
 
 	records, _, _ := store.UsageRecordsList(d, 1, 10, "")
-	if len(records) != 1 || records[0].Status != "error" {
-		t.Fatalf("records=%+v want one with status=error", records)
+	if len(records) != 3 || records[0].Status != "error" || records[1].Status != "error" || records[2].Status != "error" {
+		t.Fatalf("records=%+v want three attempts with status=error", records)
 	}
 	const wantBody = `{"error":{"message":"upstream down","type":"server_error"}}`
 	if records[0].ErrorCode != 503 || records[0].ErrorBody != wantBody {

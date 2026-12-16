@@ -22,10 +22,18 @@ type Gateway struct {
 	conc     *concManager
 	fail     *failureCache
 	rpm      *rpmLimiter
+
+	// retryDelays 是候选级退避序列；测试可替换为零值切片以免真实等待。
+	retryDelays []time.Duration
 }
 
 func New(sqlDB *sql.DB, writer *db.Writer, client *upstream.Client) *Gateway {
-	return &Gateway{db: sqlDB, writer: writer, client: client, sessions: NewSessionStore(sqlDB, writer, sessionTTL), conc: newConcManager(), fail: newFailureCache(), rpm: newRPMLimiter()}
+	return &Gateway{
+		db: sqlDB, writer: writer, client: client,
+		sessions: NewSessionStore(sqlDB, writer, sessionTTL),
+		conc:     newConcManager(), fail: newFailureCache(), rpm: newRPMLimiter(),
+		retryDelays: append([]time.Duration(nil), defaultRetryDelays[:]...),
+	}
 }
 
 // RuntimeMetrics 给管理端提供当前进程的并发占用与候选冷却快照。now 由调用方
