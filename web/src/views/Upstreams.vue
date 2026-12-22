@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { NButton, NSpace, NInput, NInputNumber, NSwitch, NDatePicker, useMessage, useDialog, type DropdownOption } from 'naive-ui'
-import { createUpstream, updateUpstream, deleteUpstream, fetchModels as fetchUpsModels, listModels, addModel, updateModel, deleteModel, testUpstream, testUpstreamConfig, type Upstream, type UpstreamModel, type UpstreamStatusFilter } from '@/api/upstreams'
+import { createUpstream, updateUpstream, deleteUpstream, previewModels, saveSelectedModels, listModels, addModel, updateModel, deleteModel, testUpstream, testUpstreamConfig, type Upstream, type UpstreamModel, type UpstreamStatusFilter } from '@/api/upstreams'
 import { listBalanceHistory, refreshBalance, refreshAllBalances, type BalanceSnapshot } from '@/api/balances'
 import { exportConfig, importConfig, type ConfigFile } from '@/api/config'
 import { configFileName, parseConfigFile, describeConfigFile, describeImportResult, downloadJSON } from '@/utils/configTransfer'
@@ -58,7 +58,7 @@ async function setFilter(v: UpstreamStatusFilter) {
  */
 const dialog = useDialog()
 const showForm = ref(false)
-const form = ref<Upstream & { fetch_models?: boolean }>({ name: '', base_url: '', api_key: '', format: 'openai', extra_endpoints: [], remark: '', tag: 'official', enabled: true, daily_token_limit: 0, monthly_token_limit: 0, max_concurrent: 100, expires_at: null, fetch_models: true })
+const form = ref<Upstream & { fetch_models?: boolean }>({ name: '', base_url: '', api_key: '', format: 'openai', extra_endpoints: [], remark: '', tag: 'official', enabled: true, daily_token_limit: 0, monthly_token_limit: 0, max_concurrent: 100, expires_at: null, fetch_models: false })
 // 日期选择器的 v-model 是 epoch ms（n-date-picker 默认行为），保存时再转成
 // ISO 字符串；null = 不填 = 永久有效。
 const expiryPicker = ref<number | null>(null)
@@ -236,7 +236,7 @@ async function save() {
     message.error('保存失败：' + errText(e))
   }
 }
-function resetForm() { form.value = { name: '', base_url: '', api_key: '', format: 'openai', extra_endpoints: [], remark: '', tag: 'official', enabled: true, daily_token_limit: 0, monthly_token_limit: 0, max_concurrent: 100, expires_at: null, fetch_models: true }; expiryPicker.value = null; presetKey.value = null; formExtraTestResults.value = [] }
+function resetForm() { form.value = { name: '', base_url: '', api_key: '', format: 'openai', extra_endpoints: [], remark: '', tag: 'official', enabled: true, daily_token_limit: 0, monthly_token_limit: 0, max_concurrent: 100, expires_at: null, fetch_models: false }; expiryPicker.value = null; presetKey.value = null; formExtraTestResults.value = [] }
 // When editing, keep the masked key returned by the list endpoint as the
 // field value. The backend detects the masked placeholder and skips
 // overwriting the stored secret; if the user types a new key, it gets saved.
@@ -275,15 +275,51 @@ function confirmDisable(u: Upstream) {
     onPositiveClick: () => toggleEnabled(u, false),
   })
 }
+// 拉取模型先预览后确认：preview 只回源不落库，弹窗里勾选要保存的模型后才写库。
+// 避免 OpenRouter 这类模型大户一次灌入几百个模型、事后再手动去库里删。
+const showFetchModal = ref(false)
+const fetchTarget = ref<{ id: number; name: string } | null>(null)
+const fetchOptions = ref<string[]>([])
+const fetchSelected = ref<string[]>([])
+const fetchKeyword = ref('')
+const fetchSaving = ref(false)
+const fetchManualNames = ref<string[]>([])
+const fetchExistingNames = ref<string[]>([])
+
+const fetchManualSet = computed(() => new Set(fetchManualNames.value))
+const fetchExistingSet = computed(() => new Set(fetchExistingNames.value))
+const fetchSelectedSet = computed(() => new Set(fetchSelected.value))
+// 已是手动模型的条目锁定勾选（后端 ReplaceModels 永远保留手动行，置灰勾选与真实结果一致）
+const fetchFixedManual = computed(() => fetchOptions.value.filter(n => fetchManualSet.value.has(n)))
+const fetchFiltered = computed(() => {
+  const kw = fetchKeyword.value.trim().toLowerCase()
+  if (!kw) return fetchOptions.value
+  return fetchOptions.value.filter(n => n.toLowerCase().includes(kw))
+})
+const fetchAllFilteredChecked = computed(() =>
+  fetchFiltered.value.length > 0 && fetchFiltered.value.every(n => fetchSelectedSet.value.has(n)),
+)
+const fetchIndeterminate = computed(() =>
+  !fetchAllFilteredChecked.value && fetchFiltered.value.some(n => fetchSelectedSet.value.has(n)),
+)
+
 async function fetchM(id: number) {
   if (fetchingId.value !== null) return
   fetchingId.value = id
   try {
-    await fetchUpsModels(id)
-    await reload()
-    let loaded = true
-    if (expandedIds.value.includes(id)) loaded = await loadModels(id)
-    if (loaded) message.success('已拉取并更新模型列表')
+    const u = upstreams.value.find(x => x.id === id)
+    // 同时拿上游候选列表与库内已存模型：后者决定默认勾选（已保存的默认勾上）与「手动/已保存」标记
+    const [names, current] = await Promise.all([previewModels(id), listModels(id)])
+    modelsByUpstream.value[id] = current
+    fetchTarget.value = { id, name: u?.name ?? `#${id}` }
+    fetchOptions.value = Array.from(new Set(names.filter(n => typeof n === 'string' && n.trim() !== '')))
+    fetchManualNames.value = current.filter(m => m.manual).map(m => m.model_name)
+    fetchExistingNames.value = current.map(m => m.model_name)
+    const savedSet = new Set(current.map(m => m.model_name))
+    // 默认只勾选库里已有的模型：既有上游默认保持现状，新上游默认空选，不会一键全选几百个模型
+    fetchSelected.value = fetchOptions.value.filter(n => savedSet.has(n))
+    fetchKeyword.value = ''
+    showFetchModal.value = true
   } catch (e) {
     if (isModelsEndpointUnsupported(e)) {
       message.warning(
@@ -299,6 +335,48 @@ async function fetchM(id: number) {
     }
   } finally {
     fetchingId.value = null
+  }
+}
+
+function toggleFetchOne(name: string, checked: boolean) {
+  if (fetchManualSet.value.has(name)) return
+  const set = new Set(fetchSelected.value)
+  if (checked) set.add(name)
+  else set.delete(name)
+  fetchSelected.value = Array.from(set)
+}
+/** 勾选/取消当前筛选出的模型（搜索状态下只作用筛选结果，不影响已选中的其它模型） */
+function toggleFetchAllFiltered(checked: boolean) {
+  const set = new Set(fetchSelected.value)
+  for (const n of fetchFiltered.value) {
+    if (checked) set.add(n)
+    else if (!fetchManualSet.value.has(n)) set.delete(n)
+  }
+  fetchSelected.value = Array.from(set)
+}
+function selectAllFetched() {
+  fetchSelected.value = [...fetchOptions.value]
+}
+function clearFetchSelected() {
+  fetchSelected.value = [...fetchFixedManual.value]
+}
+
+async function confirmFetchModels() {
+  const target = fetchTarget.value
+  if (!target || fetchSaving.value || fetchOptions.value.length === 0) return
+  fetchSaving.value = true
+  try {
+    await saveSelectedModels(target.id, fetchSelected.value)
+    const savedCount = fetchSelected.value.length
+    showFetchModal.value = false
+    await reload()
+    let loaded = true
+    if (expandedIds.value.includes(target.id)) loaded = await loadModels(target.id)
+    if (loaded) message.success(`已保存所选模型（${savedCount} 个）`)
+  } catch (e) {
+    message.error('保存模型失败：' + errText(e))
+  } finally {
+    fetchSaving.value = false
   }
 }
 
@@ -730,6 +808,62 @@ onMounted(() => {
         </template>
       </n-card>
     </n-modal>
+    <!-- 拉取模型选择确认：预览不写库，确认勾选后才保存 -->
+    <n-modal :show="showFetchModal" @update:show="(show: boolean) => { if (!show && !fetchSaving) showFetchModal = false }">
+      <n-card :title="`选择要保存的模型：${fetchTarget?.name ?? ''}`" :bordered="false" style="width: min(680px, calc(100vw - 32px))">
+        <n-input
+          v-model:value="fetchKeyword"
+          size="small"
+          clearable
+          placeholder="搜索模型名（如 gpt、claude、deepseek）…"
+          aria-label="搜索模型名"
+          class="fetch-search"
+        />
+        <div class="fetch-toolbar">
+          <n-checkbox
+            :checked="fetchAllFilteredChecked"
+            :indeterminate="fetchIndeterminate"
+            :disabled="fetchFiltered.length === 0"
+            @update:checked="toggleFetchAllFiltered"
+          >全选{{ fetchKeyword.trim() ? '筛选结果' : '' }}</n-checkbox>
+          <div class="fetch-tools">
+            <n-button size="tiny" quaternary :disabled="!fetchOptions.length" @click="selectAllFetched">全选全部</n-button>
+            <n-button size="tiny" quaternary @click="clearFetchSelected">清空选择</n-button>
+          </div>
+          <span class="fetch-count num">已选 {{ fetchSelected.length }} / {{ fetchOptions.length }}</span>
+        </div>
+        <div class="fetch-list">
+          <n-checkbox
+            v-for="name in fetchFiltered"
+            :key="name"
+            class="fetch-item"
+            :checked="fetchSelectedSet.has(name)"
+            :disabled="fetchManualSet.has(name)"
+            @update:checked="(v: boolean) => toggleFetchOne(name, v)"
+          >
+            <span class="fetch-item-body">
+              <span class="fetch-item-name mono">{{ name }}</span>
+              <span v-if="fetchManualSet.has(name)" class="fetch-tag">手动保留</span>
+              <span v-else-if="fetchExistingSet.has(name)" class="fetch-tag">已保存</span>
+            </span>
+          </n-checkbox>
+          <EmptyState
+            v-if="!fetchFiltered.length"
+            :title="fetchOptions.length ? '没有匹配的模型' : '上游未返回模型'"
+            :hint="fetchOptions.length ? '换个关键字试试' : '可取消后在卡片模型面板里手动添加模型名'"
+          />
+        </div>
+        <p class="fetch-hint">
+          保存后将以勾选结果为准：未勾选的自动模型会被移除，手动添加的模型始终保留；已保存模型的上下文/输出长度与多模态配置不变。
+        </p>
+        <template #footer>
+          <div class="modal-foot">
+            <n-button :disabled="fetchSaving" @click="showFetchModal = false">取消</n-button>
+            <n-button type="primary" :loading="fetchSaving" :disabled="fetchOptions.length === 0" @click="confirmFetchModels">保存所选（{{ fetchSelected.length }}）</n-button>
+          </div>
+        </template>
+      </n-card>
+    </n-modal>
     <input ref="importInput" type="file" accept=".json,application/json" style="display: none" @change="onImportFile" />
     <n-modal :show="pendingImport !== null" @update:show="(show: boolean) => { if (!show) pendingImport = null }">
       <n-card title="导入配置" :bordered="false" style="width: min(440px, calc(100vw - 32px))">
@@ -846,6 +980,74 @@ onMounted(() => {
   display: flex;
   justify-content: flex-end;
   margin-top: var(--s3);
+}
+
+/* 拉取模型选择弹窗：工具行固定，列表内部滚动，颜色只走主题令牌 */
+.fetch-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  flex-wrap: wrap;
+  margin: var(--s3) 0 var(--s2);
+}
+.fetch-tools {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.fetch-count {
+  margin-left: auto;
+  font-size: var(--t-sm);
+  color: var(--text-3);
+}
+.fetch-list {
+  max-height: min(360px, 48vh);
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--s1);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-subtle);
+}
+.fetch-item {
+  width: 100%;
+  padding: 4px 8px;
+  border-radius: var(--r-sm);
+}
+.fetch-item:hover {
+  background: var(--bg-elevated);
+}
+.fetch-item :deep(.n-checkbox__label) {
+  flex: 1;
+  min-width: 0;
+}
+.fetch-item-body {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
+.fetch-item-name {
+  font-size: var(--t-sm);
+  color: var(--text-1);
+  word-break: break-all;
+}
+.fetch-tag {
+  flex: none;
+  font-size: var(--t-xs);
+  color: var(--text-3);
+  padding: 0 6px;
+  border-radius: var(--r-sm);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+}
+.fetch-hint {
+  margin: var(--s2) 0 0;
+  font-size: var(--t-sm);
+  line-height: 1.6;
+  color: var(--text-3);
 }
 
 /* 窄屏：页头操作区与工具条换行，不撑破布局 */

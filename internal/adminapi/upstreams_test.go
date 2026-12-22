@@ -150,6 +150,152 @@ func TestFetchModels(t *testing.T) {
 	}
 }
 
+// TestFetchModelsPreviewDoesNotPersist 预览模式（{"preview":true}）只回源拿候选模型名，
+// 绝不写库：上游已有的手动/自动模型原样保留，抓回来的新模型也不进库；返回的名字
+// 经过去空白与去重，避免脏数据进选择弹窗。
+func TestFetchModelsPreviewDoesNotPersist(t *testing.T) {
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Write([]byte(`{"data":[{"id":"gpt-4o"},{"id":"gpt-4o-mini"},{"id":" gpt-4o "},{"id":"  "}]}`))
+	}))
+	defer srv.Close()
+
+	a, d := setupAPI(t)
+	a.client = upstream.NewClient(http.DefaultClient)
+	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "u", BaseURL: srv.URL, APIKey: "k", Format: "openai"})
+	store.AddModel(d, uid, store.UpstreamModel{ModelName: "manual-keep", Manual: true, ContextLength: 1000, MaxOutputLength: 100})
+	store.AddModel(d, uid, store.UpstreamModel{ModelName: "old-auto", Manual: false, ContextLength: 2000, MaxOutputLength: 200})
+
+	w := doAliasReq(t, a, "POST", upstreamIDPath(uid)+"/fetch-models", map[string]any{"preview": true})
+	if w.Code != 200 {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Models []string `json:"models"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(resp.Models, ",") != "gpt-4o,gpt-4o-mini" {
+		t.Fatalf("preview models=%v", resp.Models)
+	}
+	if hits != 1 {
+		t.Fatalf("upstream hits=%d want 1", hits)
+	}
+	ms, err := store.ListModels(d, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ms) != 2 {
+		t.Fatalf("preview must not modify saved models: %+v", ms)
+	}
+}
+
+// TestFetchModelsSaveSelected 确认保存勾选子集（{"models":[...]}）：
+//   - 不回源重拉（选择来自用户刚看过的预览，确认动作要即时且不随上游漂移）；
+//   - 软删未勾选的自动模型、新增勾选的模型、保留未勾选的手动模型；
+//   - 已保留模型原先配好的上下文/输出长度与多模态不丢；名字去空白去重去空串；
+//   - 显式传空数组 [] 表示清空全部自动模型（手动模型仍保留）。
+func TestFetchModelsSaveSelected(t *testing.T) {
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Write([]byte(`{"data":[{"id":"should-not-be-fetched"}]}`))
+	}))
+	defer srv.Close()
+
+	a, d := setupAPI(t)
+	a.client = upstream.NewClient(http.DefaultClient)
+	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "u", BaseURL: srv.URL, APIKey: "k", Format: "openai"})
+	store.AddModel(d, uid, store.UpstreamModel{ModelName: "manual-keep", Manual: true, ContextLength: 5000, MaxOutputLength: 600, Multimodal: true})
+	store.AddModel(d, uid, store.UpstreamModel{ModelName: "old-auto", Manual: false, ContextLength: 1000, MaxOutputLength: 100})
+	store.AddModel(d, uid, store.UpstreamModel{ModelName: "keep-auto", Manual: false, ContextLength: 64000, MaxOutputLength: 4096, Multimodal: true})
+
+	w := doAliasReq(t, a, "POST", upstreamIDPath(uid)+"/fetch-models", map[string]any{
+		"models": []string{"keep-auto", " new-picked ", "new-picked", ""},
+	})
+	if w.Code != 200 {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Models []string `json:"models"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(resp.Models, ",") != "keep-auto,new-picked" {
+		t.Fatalf("saved models=%v", resp.Models)
+	}
+	if hits != 0 {
+		t.Fatalf("saving selected models must not refetch upstream, hits=%d", hits)
+	}
+
+	byName := map[string]store.UpstreamModel{}
+	ms, err := store.ListModels(d, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range ms {
+		byName[m.ModelName] = m
+	}
+	if len(byName) != 3 {
+		t.Fatalf("active models=%v", byName)
+	}
+	if _, ok := byName["old-auto"]; ok {
+		t.Fatal("unselected auto model must be removed")
+	}
+	if m := byName["manual-keep"]; !m.Manual || m.ContextLength != 5000 || m.MaxOutputLength != 600 || !m.Multimodal {
+		t.Fatalf("manual model must survive untouched: %+v", m)
+	}
+	if m := byName["keep-auto"]; m.Manual || m.ContextLength != 64000 || m.MaxOutputLength != 4096 || !m.Multimodal {
+		t.Fatalf("selected existing model must keep its configured lengths/multimodal: %+v", m)
+	}
+	if m := byName["new-picked"]; m.Manual || m.ContextLength != store.DefaultModelContextLength {
+		t.Fatalf("newly selected model wrong: %+v", m)
+	}
+
+	// 显式空选择：清空自动模型，手动模型保留
+	w = doAliasReq(t, a, "POST", upstreamIDPath(uid)+"/fetch-models", map[string]any{"models": []string{}})
+	if w.Code != 200 {
+		t.Fatalf("empty selection status=%d body=%s", w.Code, w.Body.String())
+	}
+	ms, _ = store.ListModels(d, uid)
+	if len(ms) != 1 || ms[0].ModelName != "manual-keep" {
+		t.Fatalf("empty selection should keep only manual models: %+v", ms)
+	}
+}
+
+// TestFetchModelsInvalidBody 非法 JSON 请求体必须 400 且不改动现有模型，也不能回源。
+func TestFetchModelsInvalidBody(t *testing.T) {
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Write([]byte(`{"data":[{"id":"x"}]}`))
+	}))
+	defer srv.Close()
+
+	a, d := setupAPI(t)
+	a.client = upstream.NewClient(http.DefaultClient)
+	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "u", BaseURL: srv.URL, APIKey: "k", Format: "openai"})
+	store.AddModel(d, uid, store.UpstreamModel{ModelName: "m1", Manual: true})
+
+	path := upstreamIDPath(uid) + "/fetch-models"
+	req := httptest.NewRequest("POST", path, strings.NewReader(`{"models":`))
+	w := httptest.NewRecorder()
+	a.Handler().ServeHTTP(w, req)
+	if w.Code != 400 {
+		t.Fatalf("status=%d want 400 body=%s", w.Code, w.Body.String())
+	}
+	if hits != 0 {
+		t.Fatalf("invalid body must not hit upstream, hits=%d", hits)
+	}
+	ms, _ := store.ListModels(d, uid)
+	if len(ms) != 1 || ms[0].ModelName != "m1" {
+		t.Fatalf("models changed on invalid body: %+v", ms)
+	}
+}
+
 // TestModelMultimodalAPI 走 HTTP 层钉住多模态开关：列表返回该字段、新增默认
 // 否、显式 true 落库、PUT 能改回去。
 func TestModelMultimodalAPI(t *testing.T) {

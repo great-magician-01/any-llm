@@ -166,6 +166,47 @@ async function clickIn(root: ParentNode, label: string): Promise<void> {
   await flush()
 }
 
+/** 拉取模型选择确认弹窗（naive modal teleport 到 body） */
+function fetchModalEl(): HTMLElement | null {
+  const leavingOrHidden = (el: Element) => {
+    for (let p: Element | null = el; p; p = p.parentElement) {
+      if ((p as HTMLElement).style?.display === 'none') return true
+      // naive modal 关闭淡出期间 DOM 仍短暂留在 body（带 leave 过渡类）
+      if (typeof p.className === 'string' && p.className.includes('-leave-')) return true
+    }
+    return false
+  }
+  return (Array.from(document.querySelectorAll('.n-card')).find(c =>
+    (c.querySelector('.n-card-header__main')?.textContent ?? '').replace(/\s+/g, '').startsWith('选择要保存的模型：') &&
+    !leavingOrHidden(c),
+  ) as HTMLElement | undefined) ?? null
+}
+function fetchModal(): HTMLElement {
+  const el = fetchModalEl()
+  if (!el) throw new Error('拉取模型选择弹窗没有打开')
+  return el
+}
+function fetchModalOpen(): boolean {
+  return fetchModalEl() !== null
+}
+/** 选择弹窗里某个模型名的勾选行（限定 .fetch-item，避开工具行的「全选」勾选框） */
+function fetchItem(name: string): HTMLElement {
+  const item = Array.from(fetchModal().querySelectorAll('.fetch-item')).find(el =>
+    (el.querySelector('.fetch-item-name')?.textContent ?? '') === name,
+  )
+  if (!item) {
+    const names = Array.from(fetchModal().querySelectorAll('.fetch-item-name')).map(el => el.textContent)
+    throw new Error(`选择弹窗里未找到模型行「${name}」，当前：${names.join(' | ')}`)
+  }
+  return item as HTMLElement
+}
+function isItemChecked(name: string): boolean {
+  return fetchItem(name).classList.contains('n-checkbox--checked')
+}
+function itemNames(): string[] {
+  return Array.from(fetchModal().querySelectorAll('.fetch-item-name')).map(el => el.textContent ?? '')
+}
+
 describe('Upstreams 页', () => {
   // 规则：列表默认只查「启用中」，开页即加载余额快照并静默刷新一轮厂商余额
   it('打开页面按「启用中」档位查询，并把上游渲染成卡片', async () => {
@@ -668,20 +709,164 @@ describe('Upstreams 页', () => {
     expect(api.callsTo('delete', '/upstreams/1/models/11')).toHaveLength(1)
   })
 
-  // 规则：面板里的「拉取模型」触发上游拉取；面板展开着时拉完要重载该上游的明细
-  it('模型面板：拉取模型 → 触发拉取并重载明细', async () => {
+  // 规则：拉取模型先预览（preview=true 只取候选、不写库）弹确认框；取消不发保存请求、不改库内模型
+  it('模型面板：拉取模型先预览并弹选择框，取消时不保存', async () => {
     await open([upstream({ model_count: 1 })], (mock) => {
       mock.on('get', '/upstreams/1/models', { data: { data: [model('deepseek-chat')] } })
       mock.on('post', '/upstreams/1/fetch-models', { data: { models: ['deepseek-chat', 'deepseek-reasoner'] } })
     })
     await clickButton('模型 1')
-    const before = api.callsTo('get', '/upstreams/1/models').length
+    const listsBefore = api.callsTo('get', '/upstreams').length
 
     await clickIn(modelPanel(), '拉取模型')
 
+    const posts = api.callsTo('post', '/upstreams/1/fetch-models')
+    expect(posts).toHaveLength(1)
+    expect(posts[0].data).toEqual({ preview: true })
+    expect(fetchModalOpen()).toBe(true)
+    expect(bodyHas('选择要保存的模型：deepseek')).toBe(true)
+    // 默认只勾选库里已有的模型，新出现的模型不默认勾选
+    expect(isItemChecked('deepseek-chat')).toBe(true)
+    expect(isItemChecked('deepseek-reasoner')).toBe(false)
+    expect(bodyHas('已选 1 / 2')).toBe(true)
+
+    await clickIn(fetchModal(), '取消')
+    expect(fetchModalOpen()).toBe(false)
+    // 取消后没有任何带 models 的保存请求，也不重查上游列表
     expect(api.callsTo('post', '/upstreams/1/fetch-models')).toHaveLength(1)
-    expect(api.callsTo('get', '/upstreams/1/models').length).toBe(before + 1)
-    expect(messagesOf('success')).toContain('已拉取并更新模型列表')
+    expect(api.callsTo('get', '/upstreams')).toHaveLength(listsBefore)
+    expect(messagesOf('success')).not.toContain('已保存所选模型（2 个）')
+  })
+
+  // 规则：支持多选、搜索过滤后「全选筛选结果」（不影响筛选外已选项）、全选全部、清空选择；
+  // 确认后把勾选的模型名子集提交保存，并刷新上游列表与已展开的模型明细
+  it('模型面板：勾选确认后保存所选模型子集并刷新列表与明细', async () => {
+    await open([upstream({ model_count: 2 })], (mock) => {
+      mock.on('get', '/upstreams/1/models', {
+        data: {
+          data: [
+            model('openai/gpt-4o'),
+            model('legacy-auto', { id: 15 }),
+          ],
+        },
+      })
+      mock.on('post', '/upstreams/1/fetch-models', (call) => {
+        if (call.data?.preview) {
+          return { data: { models: ['openai/gpt-4o', 'openai/gpt-4o-mini', 'anthropic/claude-3.5', 'deepseek/deepseek-chat'] } }
+        }
+        return { data: { models: call.data?.models ?? [] } }
+      })
+    })
+    await clickButton('模型 2')
+    const modelsBefore = api.callsTo('get', '/upstreams/1/models').length
+    const listsBefore = api.callsTo('get', '/upstreams').length
+
+    await clickIn(modelPanel(), '拉取模型')
+    expect(fetchModalOpen()).toBe(true)
+    // legacy-auto 不在上游返回里，不能被默认勾上带进保存集
+    expect(isItemChecked('openai/gpt-4o')).toBe(true)
+    expect(bodyHas('已选 1 / 4')).toBe(true)
+
+    // 搜索 openai → 全选筛选结果 → 只追加勾中 openai 两个（已选的 1 个保留）
+    const search = fetchModal().querySelector('input[placeholder^="搜索模型名"]') as HTMLInputElement
+    expect(search).toBeTruthy()
+    await fillInput(search, 'openai')
+    expect(itemNames()).toEqual(['openai/gpt-4o', 'openai/gpt-4o-mini'])
+    const selectFilteredBox = fetchModal().querySelector('.fetch-toolbar .n-checkbox') as HTMLElement
+    expect(selectFilteredBox).toBeTruthy()
+    selectFilteredBox.click()
+    await flush()
+    expect(bodyHas('已选 2 / 4')).toBe(true)
+
+    // 清掉搜索后再单选一个 claude
+    await fillInput(search, '')
+    expect(itemNames()).toHaveLength(4)
+    fetchItem('anthropic/claude-3.5').click()
+    await flush()
+    expect(bodyHas('已选 3 / 4')).toBe(true)
+
+    // 全选全部 → 再取消一个 → 4 - 1 = 3
+    await clickIn(fetchModal(), '全选全部')
+    expect(bodyHas('已选 4 / 4')).toBe(true)
+    fetchItem('openai/gpt-4o-mini').click()
+    await flush()
+    expect(bodyHas('已选 3 / 4')).toBe(true)
+
+    // 再验证一次清空选择（回到 0），随后重新选回 3 个提交
+    await clickIn(fetchModal(), '清空选择')
+    expect(bodyHas('已选 0 / 4')).toBe(true)
+    fetchItem('openai/gpt-4o').click()
+    fetchItem('anthropic/claude-3.5').click()
+    fetchItem('deepseek/deepseek-chat').click()
+    await flush()
+    expect(bodyHas('已选 3 / 4')).toBe(true)
+
+    await clickIn(fetchModal(), '保存所选（3）')
+
+    const posts = api.callsTo('post', '/upstreams/1/fetch-models')
+    expect(posts).toHaveLength(2)
+    expect(posts[1].data.preview).toBeUndefined()
+    expect([...posts[1].data.models].sort()).toEqual(['anthropic/claude-3.5', 'deepseek/deepseek-chat', 'openai/gpt-4o'])
+    expect(fetchModalOpen()).toBe(false)
+    expect(api.callsTo('get', '/upstreams').length).toBe(listsBefore + 1)
+    // 打开弹窗时拉一次库内模型算默认勾选，确认保存后再拉一次刷新展开面板
+    expect(api.callsTo('get', '/upstreams/1/models').length).toBe(modelsBefore + 2)
+    expect(messagesOf('success')).toContain('已保存所选模型（3 个）')
+  })
+
+  // 规则：已是手动添加的模型在选择框里锁定勾选并标注「手动保留」；保存失败留在弹窗并报错
+  it('拉取模型：手动模型锁定保留；保存失败留在弹窗并提示错误', async () => {
+    await open([upstream({ model_count: 2 })], (mock) => {
+      mock.on('get', '/upstreams/1/models', {
+        data: { data: [model('m-manual', { manual: true }), model('m-auto')] },
+      })
+      mock.on('post', '/upstreams/1/fetch-models', (call) => {
+        if (call.data?.preview) return { data: { models: ['m-manual', 'm-auto'] } }
+        return { status: 500, data: { error: 'db locked' } }
+      })
+    })
+    // 不展开面板时走卡片「更多」菜单触发拉取同样进选择弹窗
+    await clickMoreItem('拉取模型')
+
+    expect(fetchModalOpen()).toBe(true)
+    const manualBox = fetchItem('m-manual')
+    expect(manualBox.classList.contains('n-checkbox--disabled')).toBe(true)
+    expect(manualBox.classList.contains('n-checkbox--checked')).toBe(true)
+    manualBox.click()
+    await flush()
+    expect(fetchItem('m-manual').classList.contains('n-checkbox--checked')).toBe(true)
+
+    await clickIn(fetchModal(), '保存所选（2）')
+    expect(messagesOf('error').join('|')).toContain('保存模型失败：db locked')
+    expect(fetchModalOpen()).toBe(true)
+  })
+
+  // 规则：预览接口报错（非端点缺失）不弹选择框、给出错误提示
+  it('拉取模型：预览失败时不弹选择框并提示错误', async () => {
+    await open([upstream({ model_count: 1 })], (mock) => {
+      mock.on('get', '/upstreams/1/models', { data: { data: [model('deepseek-chat')] } })
+      mock.on('post', '/upstreams/1/fetch-models', { status: 502, data: { error: 'fetch models: connection reset' } })
+    })
+    await clickMoreItem('拉取模型')
+    expect(fetchModalOpen()).toBe(false)
+    expect(messagesOf('error').join('|')).toContain('拉取模型失败')
+  })
+
+  // 规则：新建上游不再隐式 fetch_models=true 把上游所有模型一次性灌库；模型建完后通过「拉取模型」勾选添加
+  it('添加上游：默认不静默全量拉取模型（fetch_models=false）', async () => {
+    await open()
+    await clickButton('添加上游')
+    await fillInput(inputByLabel('名称'), 'or')
+    await fillInput(inputByLabel('Base URL'), 'https://openrouter.ai/api/v1')
+    await fillInput(inputByLabel('API Key'), 'sk-or')
+
+    api.on('post', '/upstreams', { data: upstream({ id: 2, name: 'or' }) })
+    await clickButton('添加')
+
+    const posts = api.callsTo('post', '/upstreams')
+    expect(posts).toHaveLength(1)
+    expect(posts[0].data.fetch_models).toBe(false)
+    expect(api.callsTo('post', '/upstreams/2/fetch-models')).toHaveLength(0)
   })
 
   // 规则：列表为空时给出空态与引导（而不是一片空白）
