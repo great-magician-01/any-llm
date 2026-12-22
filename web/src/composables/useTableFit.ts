@@ -37,17 +37,13 @@ export interface FitColumn {
  *   - actions：「编辑 + 更多」两个 small 按钮一行约需 132；下限 96 只留「更多」
  */
 export const KEYS_FIT_COLUMNS: readonly FitColumn[] = [
-  { key: 'label', wide: 120, min: 72 },
-  { key: 'key', wide: 340, min: 140 },
+  { key: 'label', wide: 200, min: 124 },
+  { key: 'key', wide: 340, min: 240 },
   { key: 'enabled', wide: 80, min: 64 },
-  { key: 'dailyLimit', wide: 130, min: 96 },
-  { key: 'monthlyLimit', wide: 130, min: 96 },
-  { key: 'rpmLimit', wide: 130, min: 96 },
-  { key: 'allowed', wide: 110, min: 76 },
-  { key: 'usage', wide: 200, min: 160 },
-  { key: 'remark', wide: 150, min: 72 },
-  { key: 'actions', wide: 132, min: 96 },
-]
+  { key: 'usage', wide: 250, min: 210 },
+  { key: 'limits', wide: 130, min: 104 },
+  { key: 'actions', wide: 140, min: 112 },
+];
 
 /**
  * 按容器宽度拟合各列宽度。

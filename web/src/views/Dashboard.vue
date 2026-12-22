@@ -6,13 +6,17 @@ import { fetchUsageOverview, type UsageOverviewModel, type UsageOverviewTotals, 
 import { listUpstreams, type Upstream, type UsageTotals } from '@/api/upstreams'
 import { listKeys } from '@/api/keys'
 import { listLatestBalances, type BalanceSnapshot } from '@/api/balances'
+import { fetchMetrics, type GatewayMetrics } from '@/api/metrics'
 import { errText } from '@/utils/errText'
 import { formatCompact, formatInt, formatPercent } from '@/utils/format'
+import { bucketLabel } from '@/utils/bill'
+import { isExpired } from '@/utils/upstreamStatus'
 import { useClipboard } from '@/composables/useClipboard'
 import PageHeader from '@/components/PageHeader.vue'
 import StatCard from '@/components/StatCard.vue'
 import AppIcon from '@/components/AppIcon.vue'
 import EmptyState from '@/components/EmptyState.vue'
+import BarChart from '@/components/BarChart.vue'
 import UsageCalendar from '@/components/UsageCalendar.vue'
 import UpstreamUsagePanel from '@/components/UpstreamUsagePanel.vue'
 import BalanceBoard from '@/components/BalanceBoard.vue'
@@ -30,10 +34,33 @@ const daily = ref<UsageDayStat[]>([])
 const upstreamRows = ref<Upstream[]>([])
 const usageByUpstream = ref<Record<number, UsageTotals>>({})
 const balancesByUpstream = ref<Record<number, BalanceSnapshot>>({})
-const upstreamCount = ref(0)
 const modelCount = ref(0)
-const keyCount = ref(0)
 const enabledKeyCount = ref(0)
+const keyCount = ref(0)
+const upstreamCount = ref(0)
+const metrics = ref<GatewayMetrics | null>(null)
+
+// 趋势窗口在已拉取的 daily 里切片，不额外请求 /usage/daily
+const trendDays = ref<7 | 14>(14)
+const trendSlice = computed(() => daily.value.slice(-trendDays.value))
+const trendLabels = computed(() => trendSlice.value.map((d) => bucketLabel(d.day)))
+const tokenSeries = computed(() => [
+  { name: '输入 Token', color: 'var(--chart-1)', values: trendSlice.value.map((d) => d.prompt_tokens || 0) },
+  { name: '输出 Token', color: 'var(--chart-2)', values: trendSlice.value.map((d) => d.completion_tokens || 0) },
+])
+
+const tokenSpark = computed(() => daily.value.slice(-14).map((d) => d.total_tokens))
+const monthSpark = computed(() => daily.value.slice(-14).map((d) => d.prompt_tokens || d.total_tokens))
+const inFlightTotal = computed(() =>
+  metrics.value ? metrics.value.upstreams.reduce((sum, u) => sum + u.in_flight, 0) : 0,
+)
+const maxConcurrentTotal = computed(() =>
+  metrics.value ? metrics.value.upstreams.reduce((sum, u) => sum + Math.max(0, u.max_concurrent), 0) : 0,
+)
+function formatDurationMs(ms: number): string {
+  if (ms < 1000) return Math.round(ms) + ' ms'
+  return (ms / 1000).toFixed(2) + ' s'
+}
 
 function cardTotals(t: UsageOverviewTotals) {
   return { requests: t.request_count, tokens: t.total_tokens, ok: t.ok_count, error: t.error_count }
@@ -42,12 +69,14 @@ function cardTotals(t: UsageOverviewTotals) {
 async function load(silent = false) {
   if (!silent) loading.value = true
   try {
-    const [overview, ups, ks, snaps] = await Promise.all([
+    const [overview, ups, ks, snaps, m] = await Promise.all([
       fetchUsageOverview(),
       listUpstreams(),
       listKeys(),
-      // 余额快照接口失败不阻塞概览其余数据（同上游管理页的做法）
+      // 余额快照接口失败不阻塞概览其余数据
       listLatestBalances().catch(() => [] as BalanceSnapshot[]),
+      // 实时指标（并发 / P95）失败时降级为占位，不影响主数据
+      fetchMetrics('1h').catch(() => null),
     ])
     today.value = cardTotals(overview.today)
     month.value = cardTotals(overview.month)
@@ -55,11 +84,10 @@ async function load(silent = false) {
     topModels.value = overview.models
     daily.value = overview.daily
     upstreamRows.value = ups
-    upstreamCount.value = ups.length
+    upstreamCount.value = ups.filter((u) => u.enabled && !isExpired(u)).length
     modelCount.value = ups.reduce((n, u) => n + (u.model_count ?? 0), 0)
     keyCount.value = ks.length
     enabledKeyCount.value = ks.filter((k) => k.enabled).length
-    // 聚合接口只返回有用量记录的上游；给其余上游补零，保持原逐上游接口的展示语义。
     const uMap: Record<number, UsageTotals> = {}
     ups.forEach((u) => {
       if (u.id != null) uMap[u.id] = { daily_tokens: 0, monthly_tokens: 0 }
@@ -71,6 +99,7 @@ async function load(silent = false) {
     const bMap: Record<number, BalanceSnapshot> = {}
     for (const s of snaps) bMap[s.upstream_id] = s
     balancesByUpstream.value = bMap
+    metrics.value = m
   } catch (e) {
     if (!silent) message.error('加载概览失败：' + errText(e))
   } finally {
@@ -80,16 +109,20 @@ async function load(silent = false) {
 
 const todayRate = computed(() => formatPercent(today.value.ok, today.value.requests))
 const maxModelTokens = computed(() => topModels.value[0]?.total_tokens || 1)
+const sumTopTokens = computed(() => topModels.value.reduce((s, m) => s + m.total_tokens, 0))
 
 const origin = computed(() => window.location.origin)
 async function copyBaseUrl(evt?: MouseEvent) {
   const text = origin.value + '/v1'
-  // 走共享的 useClipboard：HTTP 非 localhost 部署（常见的内网/局域网访问）下
-  // 浏览器剪贴板 API 不可用，必须退回 execCommand 才能真正复制成功
+  // 走共享的 useClipboard：HTTP 非 localhost 部署下必须退回 execCommand
   await copyText(text, evt, {
     success: '已复制：' + text,
     fail: '复制失败，请手动复制：' + text,
   })
+}
+async function copyRoot(evt?: MouseEvent) {
+  const text = origin.value
+  await copyText(text, evt, { success: '已复制：' + text, fail: '复制失败，请手动复制：' + text })
 }
 
 let timer: ReturnType<typeof setInterval> | undefined
@@ -102,10 +135,18 @@ onUnmounted(() => clearInterval(timer))
 
 <template>
   <div>
-    <PageHeader title="概览" description="网关运行状态一览，每 30 秒自动刷新">
+    <PageHeader crumb="网关 / 概览" title="概览" description="网关运行与配额状态一览，每 30 秒自动刷新">
       <template #actions>
         <n-button quaternary circle :loading="loading" aria-label="刷新" title="刷新" @click="load()">
           <template #icon><AppIcon name="refresh" :size="16" /></template>
+        </n-button>
+        <n-button secondary @click="copyBaseUrl($event)">
+          <template #icon><AppIcon name="copy" :size="14" /></template>
+          复制 Base URL
+        </n-button>
+        <n-button type="primary" @click="router.push('/keys')">
+          <template #icon><AppIcon name="key" :size="14" /></template>
+          签发密钥
         </n-button>
       </template>
     </PageHeader>
@@ -116,12 +157,15 @@ onUnmounted(() => clearInterval(timer))
         :value="formatCompact(today.tokens)"
         :sub="'今日请求 ' + formatInt(today.requests) + ' 次'"
         icon="bolt"
+        :spark="tokenSpark"
       />
       <StatCard
         label="本月 Token"
         :value="formatCompact(month.tokens)"
         :sub="'本月请求 ' + formatInt(month.requests) + ' 次'"
         icon="chart"
+        :spark="monthSpark"
+        spark-color="var(--chart-5)"
       />
       <StatCard
         label="今日成功率"
@@ -130,24 +174,80 @@ onUnmounted(() => clearInterval(timer))
         icon="pulse"
       />
       <StatCard
-        label="累计 Token"
-        :value="formatCompact(allTime.tokens)"
-        :sub="'累计请求 ' + formatInt(allTime.requests) + ' 次'"
-        icon="check"
+        label="实时并发"
+        :value="metrics ? formatInt(inFlightTotal) : '—'"
+        :sub="metrics ? '上限 ' + (maxConcurrentTotal > 0 ? formatInt(maxConcurrentTotal) : '不限') + ' · P95 ' + formatDurationMs(metrics.p95_duration_ms) : '实时指标暂不可用 · 今日请求 ' + formatInt(today.requests)"
+        icon="server"
+        spark-color="var(--chart-6)"
       />
     </div>
 
-    <UsageCalendar :stats="daily" />
+    <div class="ep-strip">
+      <div class="ep-item">
+        <span class="chip">OpenAI</span>
+        <code class="ep-url mono">{{ origin }}/v1</code>
+        <n-button quaternary circle size="tiny" aria-label="复制 OpenAI 地址" title="复制 OpenAI base_url" @click="copyBaseUrl($event)">
+          <template #icon><AppIcon name="copy" :size="13" /></template>
+        </n-button>
+      </div>
+      <div class="ep-item">
+        <span class="chip">Anthropic</span>
+        <code class="ep-url mono">{{ origin }}</code>
+        <n-button quaternary circle size="tiny" aria-label="复制 Anthropic 地址" title="复制 Anthropic base_url" @click="copyRoot($event)">
+          <template #icon><AppIcon name="copy" :size="13" /></template>
+        </n-button>
+      </div>
+      <div class="ep-summary">
+        <span>可用上游 <b class="mono">{{ upstreamCount }}</b> / {{ upstreamRows.length }}</span>
+        <span>模型 <b class="mono">{{ modelCount }}</b></span>
+        <span>启用密钥 <b class="mono">{{ enabledKeyCount }}</b> / {{ keyCount }}</span>
+        <span>累计 Token <b class="mono">{{ formatCompact(allTime.tokens) }}</b></span>
+      </div>
+    </div>
 
-    <div class="dash-grid">
-      <div class="dash-col">
-        <n-card title="本月模型用量 Top" class="panel">
-          <EmptyState v-if="topModels.length === 0" title="本月暂无用量数据" />
-          <div v-else class="rank-list">
-            <div v-for="m in topModels" :key="m.group_key" class="rank-item">
+    <div class="dash-top-grid">
+      <n-card title="Token 用量趋势" class="panel">
+        <template #header-extra>
+          <div class="trend-extra">
+            <div class="legend-inline" aria-label="图例">
+              <span class="legend-item"><i class="legend-swatch" style="background: var(--chart-1)"></i>输入</span>
+              <span class="legend-item"><i class="legend-swatch" style="background: var(--chart-2)"></i>输出</span>
+            </div>
+            <div class="seg">
+              <button :class="{ on: trendDays === 7 }" @click="trendDays = 7">7 天</button>
+              <button :class="{ on: trendDays === 14 }" @click="trendDays = 14">14 天</button>
+            </div>
+          </div>
+        </template>
+        <BarChart
+          v-if="daily.length"
+          :labels="trendLabels"
+          :series="tokenSeries"
+          mode="stacked"
+          :height="268"
+          :format-value="formatCompact"
+        />
+        <EmptyState v-else title="暂无每日趋势数据" hint="产生调用后会在这里展示 Token 趋势" />
+      </n-card>
+
+      <BalanceBoard :upstreams="upstreamRows" :snapshots="balancesByUpstream" to="/upstreams" />
+    </div>
+
+    <div class="dash-mid-grid">
+      <n-card title="本月模型用量 Top" class="panel">
+        <template #header-extra>
+          <n-button text type="primary" size="small" @click="router.push('/usage')">
+            完整统计 →
+          </n-button>
+        </template>
+        <EmptyState v-if="topModels.length === 0" title="本月暂无用量数据" />
+        <div v-else class="rank-list">
+          <div v-for="(m, i) in topModels" :key="m.group_key" class="rank-item">
+            <span class="rank-no mono" :class="{ top: i < 3 }">{{ i + 1 }}</span>
+            <div class="rank-main">
               <div class="rank-head">
                 <span class="rank-name mono">{{ m.group_key }}</span>
-                <span class="rank-val mono">{{ formatCompact(m.total_tokens) }}</span>
+                <span class="rank-share mono">{{ formatPercent(m.total_tokens, sumTopTokens) }}</span>
               </div>
               <div class="rank-bar">
                 <div
@@ -157,165 +257,173 @@ onUnmounted(() => clearInterval(timer))
               </div>
               <div class="rank-sub">请求 {{ formatInt(m.request_count) }} · 成功率 {{ formatPercent(m.ok_count, m.request_count) }}</div>
             </div>
+            <span class="rank-val mono">{{ formatCompact(m.total_tokens) }}</span>
           </div>
-        </n-card>
+        </div>
+      </n-card>
 
-        <UpstreamUsagePanel :upstreams="upstreamRows" :usage="usageByUpstream" />
-      </div>
-
-      <div class="dash-col">
-        <n-card title="资源" class="panel">
-          <div class="res-row">
-            <span class="res-label"><AppIcon name="layers" :size="14" /> 上游</span>
-            <span class="res-val mono">{{ upstreamCount }}</span>
-          </div>
-          <div class="res-row">
-            <span class="res-label"><AppIcon name="server" :size="14" /> 模型</span>
-            <span class="res-val mono">{{ modelCount }}</span>
-          </div>
-          <div class="res-row">
-            <span class="res-label"><AppIcon name="key" :size="14" /> API 密钥</span>
-            <span class="res-val mono">{{ enabledKeyCount }}<span class="res-dim"> / {{ keyCount }} 启用</span></span>
-          </div>
-        </n-card>
-
-        <n-card title="快捷操作" class="panel">
-          <div class="quick-list">
-            <n-button block secondary class="quick-btn" @click="router.push('/upstreams')">
-              <template #icon><AppIcon name="plus" :size="15" /></template>
-              配置上游
-            </n-button>
-            <n-button block secondary class="quick-btn" @click="router.push('/keys')">
-              <template #icon><AppIcon name="key" :size="15" /></template>
-              签发密钥
-            </n-button>
-            <n-button block secondary class="quick-btn" @click="copyBaseUrl($event)">
-              <template #icon><AppIcon name="copy" :size="15" /></template>
-              复制 Base URL
-            </n-button>
-          </div>
-          <p class="quick-hint">
-            客户端 base_url 填 <code class="mono">{{ origin }}/v1</code>，模型名格式
-            <code class="mono">upstream-name/model-name</code>
-          </p>
-        </n-card>
-
-        <BalanceBoard :upstreams="upstreamRows" :snapshots="balancesByUpstream" to="/upstreams" />
-      </div>
+      <UpstreamUsagePanel :upstreams="upstreamRows" :usage="usageByUpstream" />
     </div>
+
+    <UsageCalendar :stats="daily" />
   </div>
 </template>
 
 <style scoped>
-.dash-grid {
-  margin-top: var(--s5);
+.stat-grid {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+@media (max-width: 1180px) {
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@media (max-width: 560px) {
+  .stat-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--s2);
+  }
+}
+
+.ep-strip {
+  margin-top: var(--s4);
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s3) var(--s5);
+  padding: 10px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-lg);
+  background: var(--bg-elevated);
+  box-shadow: var(--card-shadow);
+}
+.ep-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.ep-url {
+  font-size: var(--t-sm);
+  color: var(--text-1);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 320px;
+}
+.ep-summary {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+  font-size: var(--t-sm);
+  color: var(--text-3);
+}
+.ep-summary b {
+  color: var(--text-1);
+  font-weight: 600;
+}
+
+.dash-top-grid {
+  margin-top: var(--s4);
   display: grid;
-  grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr);
-  gap: var(--s3);
+  grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
+  gap: var(--s4);
   align-items: start;
 }
-@media (max-width: 900px) {
-  .dash-grid {
+.dash-mid-grid {
+  margin-top: var(--s4);
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s4);
+  align-items: start;
+}
+@media (max-width: 1100px) {
+  .dash-top-grid,
+  .dash-mid-grid {
     grid-template-columns: 1fr;
   }
 }
-.dash-col {
+.trend-extra {
   display: flex;
-  flex-direction: column;
-  gap: var(--s3);
-  min-width: 0;
+  align-items: center;
+  gap: var(--s4);
+  flex-wrap: wrap;
 }
-/* 栅格里的卡片间距由 gap 负责，不要再叠加全局的 .panel + .panel 外边距 */
-.dash-col > .panel + .panel {
-  margin-top: 0;
-}
+
 .rank-list {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
+}
+.rank-item {
+  display: grid;
+  grid-template-columns: 22px minmax(0, 1fr) 72px;
+  gap: 10px;
+  align-items: center;
+}
+.rank-no {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  font-size: var(--t-xs);
+  color: var(--text-3);
+}
+.rank-no.top {
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-weight: 600;
+}
+.rank-main {
+  min-width: 0;
 }
 .rank-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
 }
 .rank-name {
   font-size: var(--t-sm);
-  color: var(--text-2);
+  color: var(--text-1);
+  font-weight: 500;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.rank-val {
-  flex: none;
-  font-size: var(--t-sm);
-  font-weight: 600;
-  color: var(--text-1);
+.rank-share {
+  font-size: var(--t-xs);
+  color: var(--text-3);
 }
 .rank-bar {
-  margin-top: 6px;
+  margin-top: 5px;
   height: 4px;
-  border-radius: 2px;
+  border-radius: 3px;
   background: var(--bg-subtle);
   overflow: hidden;
 }
 .rank-bar-fill {
   height: 100%;
-  border-radius: 2px;
+  border-radius: 3px;
   background: var(--accent);
-  transition: width 0.5s var(--ease);
+  transition: width 0.4s var(--ease);
 }
 .rank-sub {
-  margin-top: 5px;
-  font-size: var(--t-xs);
+  margin-top: 4px;
+  font-size: 11px;
   color: var(--text-4);
+  white-space: nowrap;
 }
-.res-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 10px 0;
-}
-.res-row + .res-row {
-  border-top: 1px solid var(--border);
-}
-.res-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
+.rank-val {
+  text-align: right;
   font-size: var(--t-sm);
-  color: var(--text-3);
-}
-.res-val {
-  font-size: var(--t-md);
   font-weight: 600;
   color: var(--text-1);
-}
-.res-dim {
-  font-size: var(--t-xs);
-  font-weight: 400;
-  color: var(--text-4);
-}
-.quick-list {
-  display: flex;
-  flex-direction: column;
-  gap: var(--s2);
-}
-.quick-btn {
-  justify-content: flex-start;
-}
-.quick-hint {
-  margin: 14px 0 0;
-  font-size: var(--t-sm);
-  line-height: 1.7;
-  color: var(--text-4);
-}
-.quick-hint code {
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: var(--bg-subtle);
-  color: var(--text-2);
-  font-size: var(--t-xs);
+  white-space: nowrap;
 }
 </style>

@@ -52,6 +52,15 @@ const summary = ref<BillSummary>({ buckets: [], upstreams: [], kinds: [] })
 const summaryLoading = ref(false)
 const trendCurrencies = computed(() => [...new Set(summary.value.upstreams.map((u) => u.currency))].sort())
 const trendCurrencyOptions = computed<SelectOption[]>(() => trendCurrencies.value.map((currency) => ({ label: currency, value: currency })))
+const trendTotalLabel = computed(() => {
+  let sum = 0n
+  for (const b of summary.value.buckets) {
+    for (const a of b.amounts) {
+      if (a.currency === trendCurrency.value) sum += BigInt(a.amount_micros)
+    }
+  }
+  return summary.value.buckets.length ? formatBillMoney(sum.toString(), trendCurrency.value) : ''
+})
 
 // 请求序号守卫（useUpstreamList 同款）：快速改筛选时迟到的旧响应不得覆盖新数据
 let summarySeq = 0
@@ -77,6 +86,9 @@ async function loadSummary() {
 }
 
 const upstreamTotals = computed(() => summary.value.upstreams)
+const visibleUpstreamTotals = computed(() =>
+  upstreamTotals.value.filter((u) => u.currency === trendCurrency.value || trendCurrencies.value.length <= 1),
+)
 const upstreamCount = computed(() => new Set(upstreamTotals.value.map((u) => u.upstream_id)).size)
 const totalCount = computed(() => upstreamTotals.value.reduce((a, u) => a + u.count, 0))
 // 合计按币种各自归并（后端拆行正是因为跨币种加总没有意义）
@@ -187,8 +199,9 @@ const billColumns: DataTableColumns<Bill> = [
   {
     title: '金额',
     key: 'amount_micros',
-    width: 130,
-    render: (row) => h('span', { class: 'mono', style: 'font-weight: 600; color: var(--accent-text)' }, formatBillMoney(row.amount_micros, row.currency)),
+    width: 168,
+    align: 'right',
+    render: (row) => h('span', { class: 'mono num-nw', style: 'font-weight: 600; color: var(--text-1)' }, formatBillMoney(row.amount_micros, row.currency)),
   },
   {
     title: '备注',
@@ -216,11 +229,10 @@ const billColumns: DataTableColumns<Bill> = [
 
 const upstreamColumns: DataTableColumns<BillUpstreamTotal> = [
   { title: '上游', key: 'upstream_name', minWidth: 160, ellipsis: { tooltip: true } },
-  { title: '币种', key: 'currency', width: 80, render: (row) => h('span', { class: 'mono' }, row.currency) },
-  { title: '消费金额', key: 'amount_micros', width: 140, render: (row) => h('span', { class: 'mono', style: 'font-weight: 600; color: var(--accent-text)' }, formatBillMoney(row.amount_micros, row.currency)) },
-  { title: '笔数', key: 'count', width: 80, render: (row) => h('span', { class: 'mono' }, formatInt(row.count)) },
-  // 占比在该行币种内部计算：跨币种的分母没有意义
-  { title: '占比', key: 'share', width: 90, render: (row) => h('span', { class: 'mono' }, formatBillPercent(row.amount_micros, (totalsByCurrency.value.get(row.currency) ?? 0n).toString())) },
+  { title: '消费金额', key: 'amount_micros', width: 140, align: 'right', render: (row) => h('span', { class: 'mono num-nw', style: 'font-weight: 600; color: var(--text-1)' }, formatBillMoney(row.amount_micros, row.currency)) },
+  { title: '笔数', key: 'count', width: 80, align: 'right', render: (row) => h('span', { class: 'mono num-nw' }, formatInt(row.count)) },
+  // 列表已按单一币种过滤，同列占比分母一致，合计恒为 100%
+  { title: '占比', key: 'share', width: 96, align: 'right', render: (row) => h('span', { class: 'mono num-nw' }, formatBillPercent(row.amount_micros, (totalsByCurrency.value.get(row.currency) ?? 0n).toString())) },
 ]
 
 /* ---- 记账表单 ---- */
@@ -329,58 +341,65 @@ onMounted(() => {
 
 <template>
   <div>
-    <PageHeader title="账单" description="上游消费流水：余额类上游按余额变动自动记账，其余手动记一笔">
+    <PageHeader
+      crumb="观测 / 账单"
+      title="账单"
+      description="上游消费流水：余额类上游按余额变动自动记账，其余手动记一笔"
+    >
       <template #actions>
-        <div class="header-actions">
-          <n-button quaternary circle :loading="loading" aria-label="刷新" title="刷新" @click="loadAll">
-            <template #icon><AppIcon name="refresh" :size="16" /></template>
-          </n-button>
-        </div>
+        <n-button quaternary circle :loading="loading" aria-label="刷新" title="刷新" @click="loadAll">
+          <template #icon><AppIcon name="refresh" :size="16" /></template>
+        </n-button>
+        <n-button type="primary" @click="openCreate">
+          <template #icon><AppIcon name="plus" :size="14" /></template>
+          记一笔
+        </n-button>
       </template>
     </PageHeader>
 
     <!-- 筛选条：时间范围与上游过滤同时作用于趋势图、按上游汇总与账单明细 -->
-    <div class="toolbar">
-      <span class="toolbar-label">筛选</span>
-      <n-date-picker
-        v-model:value="range"
-        type="daterange"
-        size="small"
-        clearable
-        :is-date-disabled="(ts: number) => ts > Date.now()"
-        :shortcuts="rangeShortcuts"
-        class="filter-range"
-        @update:value="onFilterChange"
-      />
-      <n-select
-        :value="upstreamFilter"
-        size="small"
-        clearable
-        filterable
-        placeholder="全部上游"
-        :options="upstreamOptions"
-        :consistent-menu-width="false"
-        class="filter-upstream"
-        @update:value="(v: number | null) => { upstreamFilter = v; onFilterChange() }"
-      />
-      <span class="muted">作用于下方全部图表与表格</span>
-      <n-button class="toolbar-primary" size="small" type="primary" @click="openCreate">
-        <template #icon><AppIcon name="plus" :size="14" /></template>
-        记一笔
-      </n-button>
+    <div class="filter-bar">
+      <div class="filter-bar-left">
+        <span class="toolbar-label">筛选</span>
+        <n-date-picker
+          v-model:value="range"
+          type="daterange"
+          size="small"
+          clearable
+          :is-date-disabled="(ts: number) => ts > Date.now()"
+          :shortcuts="rangeShortcuts"
+          class="filter-range"
+          @update:value="onFilterChange"
+        />
+        <n-select
+          :value="upstreamFilter"
+          size="small"
+          clearable
+          filterable
+          placeholder="全部上游"
+          :options="upstreamOptions"
+          :consistent-menu-width="false"
+          class="filter-upstream"
+          @update:value="(v: number | null) => { upstreamFilter = v; onFilterChange() }"
+        />
+      </div>
+      <div class="filter-bar-right">
+        <span class="muted">作用于下方全部图表与表格</span>
+      </div>
     </div>
 
-    <div class="stat-grid">
-      <StatCard label="支出合计" :value="grandTotalLabel || '—'" :sub="`共 ${formatInt(totalCount)} 笔 · 按当前范围统计`" icon="wallet" />
-      <StatCard label="自动记账" :value="formatInt(kindLabel('auto').count)" :sub="kindLabel('auto').label || '来自余额快照联动'" icon="pulse" />
-      <StatCard label="手动记账" :value="formatInt(kindLabel('manual').count)" :sub="kindLabel('manual').label || '手动记一笔的账单'" icon="doc" />
+    <div class="stat-grid bills-kpis">
+      <StatCard label="支出合计" :value="grandTotalLabel || '—'" :sub="'共 ' + formatInt(totalCount) + ' 笔 · 按币种分别合计'" icon="wallet" />
+      <StatCard label="自动记账金额" :value="kindLabel('auto').label || formatInt(kindLabel('auto').count)" :sub="'共 ' + formatInt(kindLabel('auto').count) + ' 笔 · 来自余额快照联动'" icon="pulse" />
+      <StatCard label="手动记账金额" :value="kindLabel('manual').label || formatInt(kindLabel('manual').count)" :sub="'共 ' + formatInt(kindLabel('manual').count) + ' 笔 · 手动补记'" icon="doc" />
       <StatCard label="涉及上游" :value="formatInt(upstreamCount)" sub="按当前范围与过滤条件" icon="layers" />
     </div>
+
 
     <n-card title="消费趋势" class="panel">
       <template #header-extra>
         <div class="toolbar toolbar-tight">
-          <span class="trend-total mono">{{ grandTotalLabel }}</span>
+          <span class="trend-total mono">{{ trendTotalLabel }}</span>
           <n-select
             v-if="trendCurrencies.length"
             v-model:value="trendCurrency"
@@ -401,10 +420,11 @@ onMounted(() => {
     </n-card>
 
     <n-card title="按上游汇总" class="panel">
+      <template #header-extra><span class="muted" style="font-size: var(--t-sm)">按币种分档 · 当前 {{ trendCurrency }} · 合计 {{ trendTotalLabel }}</span></template>
       <n-data-table
         :bordered="false"
         :columns="upstreamColumns"
-        :data="upstreamTotals"
+        :data="visibleUpstreamTotals"
         :loading="summaryLoading"
         :scroll-x="560"
       >
@@ -420,7 +440,7 @@ onMounted(() => {
         :columns="billColumns"
         :data="bills"
         :loading="billsLoading"
-        :scroll-x="780"
+        :scroll-x="860"
         remote
         :pagination="{ page: page, pageSize, itemCount: total, onChange: (p: number) => { page = p; loadBills() } }"
       >
@@ -509,7 +529,7 @@ onMounted(() => {
 }
 .trend-total {
   font-weight: 600;
-  color: var(--accent-text);
+  color: var(--text-1);
 }
 
 /* 窄屏：筛选控件整行铺开，主操作不再靠右；stat-grid 本身是 auto-fit 栅格，

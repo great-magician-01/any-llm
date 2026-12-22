@@ -109,7 +109,7 @@ const tipStyle = computed(() => {
           />
         </svg>
       </div>
-      <div v-if="hover" class="cal-tip" :style="tipStyle">
+      <div v-if="hover" class="cal-tip chart-tip" :style="tipStyle">
         <div class="tip-title">{{ hover.date }}</div>
         <div class="tip-row">
           <span class="tip-name">Token</span>
@@ -140,10 +140,10 @@ const tipStyle = computed(() => {
      fill 与 background 写在一起：格子（svg rect）吃 fill，图例（span）吃 background，
      各自忽略用不上的那条。 */
   --lv0: var(--bg-subtle);
-  --lv1: color-mix(in srgb, var(--accent) 28%, var(--bg-elevated));
-  --lv2: color-mix(in srgb, var(--accent) 55%, var(--bg-elevated));
-  --lv3: var(--accent);
-  --lv4: var(--accent-hover);
+  --lv1: color-mix(in srgb, var(--accent) 24%, var(--bg-elevated));
+  --lv2: color-mix(in srgb, var(--accent) 46%, var(--bg-elevated));
+  --lv3: color-mix(in srgb, var(--accent) 72%, var(--bg-elevated));
+  --lv4: var(--accent);
 }
 .cal-total {
   font-size: 12px;
@@ -202,29 +202,6 @@ const tipStyle = computed(() => {
   background: var(--bg-elevated);
   box-shadow: var(--shadow-pop);
   z-index: 5;
-}
-.tip-title {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--text-2);
-  margin-bottom: 5px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-.tip-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  line-height: 1.7;
-}
-.tip-name {
-  color: var(--text-3);
-  flex: 1;
-}
-.tip-val {
-  color: var(--text);
-  font-weight: 600;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 .tip-err {
   color: var(--err);

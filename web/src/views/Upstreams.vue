@@ -5,7 +5,7 @@ import { createUpstream, updateUpstream, deleteUpstream, fetchModels as fetchUps
 import { listBalanceHistory, refreshBalance, refreshAllBalances, type BalanceSnapshot } from '@/api/balances'
 import { exportConfig, importConfig, type ConfigFile } from '@/api/config'
 import { configFileName, parseConfigFile, describeConfigFile, describeImportResult, downloadJSON } from '@/utils/configTransfer'
-import { expiryToISO, isoToExpiry } from '@/utils/upstreamStatus'
+import { expiryToISO, isoToExpiry, isExpired } from '@/utils/upstreamStatus'
 import { UPSTREAM_TAG_OPTIONS } from '@/utils/upstreamTag'
 import { connectivityView, type ConnectivityView } from '@/utils/connectivity'
 import { presetSelectOptions, findPreset } from '@/utils/upstreamPresets'
@@ -104,6 +104,7 @@ function removeExtraEndpoint(i: number) {
 }
 // 展开了模型面板的卡片（可同时多张）；模型明细按需加载，未加载时卡片拿到空数组
 const expandedIds = ref<number[]>([])
+const expiredInView = computed(() => upstreams.value.filter((u) => isExpired(u)).length)
 const modelsByUpstream = ref<Record<number, UpstreamModel[]>>({})
 // 成功新增模型后给对应上游 +1：卡片据此清空模型名输入（失败时保留，方便重试）
 const modelFormEpoch = ref<Record<number, number>>({})
@@ -499,16 +500,32 @@ onMounted(() => {
 
 <template>
   <div>
-    <PageHeader title="上游管理" description="配置上游 LLM 服务；一个上游可挂多种协议格式端点，入站格式命中时原生直通。点击卡片底部「模型」展开查看模型">
+    <PageHeader
+      crumb="网关 / 上游管理"
+      title="上游管理"
+      description="一个上游可挂多种协议格式端点，入站格式命中时原生直通。点击卡片底部「模型」展开管理模型"
+    >
       <template #actions>
         <n-button quaternary circle :loading="loading" aria-label="刷新" title="刷新" @click="reload">
           <template #icon><AppIcon name="refresh" :size="16" /></template>
+        </n-button>
+        <n-button secondary @click="chooseImportFile">
+          <template #icon><AppIcon name="upload" :size="15" /></template>
+          导入配置
+        </n-button>
+        <n-button secondary @click="doExport">
+          <template #icon><AppIcon name="download" :size="15" /></template>
+          导出配置
+        </n-button>
+        <n-button type="primary" @click="add">
+          <template #icon><AppIcon name="plus" :size="15" /></template>
+          添加上游
         </n-button>
       </template>
     </PageHeader>
 
     <!-- 工具条：左侧标题 + 数量 + 分段筛选，右侧导入/导出/添加（页面层，不套面板，避免卡片套卡片） -->
-    <div class="toolbar bar">
+    <div class="toolbar filter-bar">
           <div class="bar-left">
             <span class="bar-title">上游列表</span>
             <span class="bar-count num">{{ upstreams.length }} 个</span>
@@ -519,18 +536,8 @@ onMounted(() => {
             </div>
           </div>
           <div class="bar-right">
-            <n-button size="small" secondary @click="chooseImportFile">
-              <template #icon><AppIcon name="upload" :size="14" /></template>
-              导入配置
-            </n-button>
-            <n-button size="small" secondary @click="doExport">
-              <template #icon><AppIcon name="download" :size="14" /></template>
-              导出配置
-            </n-button>
-            <n-button type="primary" size="small" @click="add">
-              <template #icon><AppIcon name="plus" :size="14" /></template>
-              添加上游
-            </n-button>
+            <n-tag v-if="expiredInView > 0" type="error" size="small" :bordered="false">{{ expiredInView }} 个已过期</n-tag>
+            <span class="muted" style="font-size: var(--t-sm)">{{ expiredInView > 0 ? '过期上游即使开关开启也会被网关跳过，续期后自动恢复' : '开关与有效期共同决定上游是否参与网关调度' }}</span>
           </div>
     </div>
 
@@ -802,6 +809,7 @@ onMounted(() => {
 }
 .bar-right {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: var(--s2);
   margin-left: auto;

@@ -129,41 +129,39 @@ async function switchProfile(row: ModelAlias, profile: string) {
 
 // 顺位徽标：表格列由渲染函数产出（scoped 样式不会作用到渲染函数里的节点），
 // 所以这里用内联样式 + 令牌，不写死颜色。
-const ORDER_BADGE_STYLE =
-  'display:inline-flex;align-items:center;justify-content:center;min-width:18px;height:18px;padding:0 4px;' +
-  'border:1px solid var(--border);border-radius:5px;background:var(--bg-subtle);' +
-  'font-family:var(--mono);font-size:var(--t-xs);color:var(--text-3);flex:none'
-
 const columns = computed<DataTableColumns<ModelAlias>>(() => [
   {
     title: '对外模型名',
     key: 'name',
-    minWidth: 160,
-    render: (row) => h('code', { class: 'chip' }, row.name),
+    width: 180,
+    render: (row) => h('div', { style: 'display:flex;flex-direction:column;align-items:flex-start;gap:4px' }, [
+      h('code', { class: 'chip', style: 'color: var(--text-1); font-weight: 600' }, row.name),
+      h('span', { style: 'font-size: 11px; color: var(--text-4)' }, formatTime(row.created_at || '').slice(0, 10) + ' 创建'),
+    ]),
   },
   {
-    title: '当前配置的绑定链（按故障转移顺序）',
+    title: '当前生效配置与绑定链（按故障转移顺序）',
     key: 'bindings',
-    minWidth: 320,
+    minWidth: 360,
     render(row) {
       const bindings = activeBindingsOf(row)
       const expanded = !!expandedRows.value[row.id]
       const shown = expanded ? bindings : bindings.slice(0, 3)
       const nodes: VNode[] = [
-        h('span', { class: 'chip' }, `当前：${profileLabel(normalizeProfileName(row.active_profile || ''))}`),
+        h('div', { style: 'display:flex;align-items:center;gap:8px' }, [
+          h('span', { class: 'chip' }, '当前：' + profileLabel(normalizeProfileName(row.active_profile || ''))),
+        ]),
       ]
       if (!bindings.length) {
         nodes.push(h('span', { class: 'muted' }, '该配置暂无可用绑定'))
-        return h('div', { style: 'display: flex; align-items: center; gap: 6px; flex-wrap: wrap' }, nodes)
+        return h('div', { style: 'display:flex;flex-direction:column;gap:6px;align-items:flex-start' }, nodes)
       }
+      const chainNodes: VNode[] = []
       shown.forEach((b, i) => {
-        if (i > 0) nodes.push(h(AppIcon, { name: 'arrow', size: 12, style: 'color: var(--text-4); flex: none' }))
+        if (i > 0) chainNodes.push(h(AppIcon, { name: 'arrow', size: 13, class: 'chain-sep' }))
         const dead = !b.upstream_name
-        // 上游被禁用（而非删除）：名字仍在，但网关解析时会跳过该绑定
         const off = !!b.upstream_name && b.upstream_enabled === false
-        // 已过有效期同样被网关跳过（与禁用同级的提示，避免绿标误导排障）
         const expired = !dead && !off && isExpiredUpstream(b.upstream_id)
-        // 状态点只表达健康度；顺位由前面的序号徽标表达，两件事不靠颜色混在一起
         const tone = dead ? 'err' : off || expired ? 'warn' : 'ok'
         const tip = dead
           ? '该绑定指向的上游已被删除，请求时会跳过'
@@ -172,19 +170,23 @@ const columns = computed<DataTableColumns<ModelAlias>>(() => [
             : expired
               ? '该绑定指向的上游已过有效期，请求时会跳过（续期后恢复）'
               : i === 0
-                ? '首选绑定'
-                : `第 ${i + 1} 顺位（前面全部失败时兜底）`
-        nodes.push(
+                ? '首选绑定：优先发起调用'
+                : '第 ' + (i + 1) + ' 顺位（前面全部失败或不可用时兜底）'
+        chainNodes.push(
           h(
             NTooltip,
             { trigger: 'hover' },
             {
               trigger: () =>
-                h('span', { style: 'display: inline-flex; align-items: center; gap: 6px; flex: none' }, [
-                  h('span', { style: ORDER_BADGE_STYLE }, String(i + 1)),
-                  h('span', { class: `status-dot ${tone}` }),
-                  h('span', { class: 'chip' }, `${b.upstream_name || '上游#' + b.upstream_id} / ${b.model_name}`),
-                ]),
+                h(
+                  'span',
+                  { class: ['chain-hop', i === 0 ? 'first' : '', dead || off || expired ? 'dead' : ''], title: tip },
+                  [
+                    h('span', { class: 'hop-order' }, String(i + 1)),
+                    h('span', { class: 'status-dot ' + tone }),
+                    h('span', { class: 'hop-text' }, (b.upstream_name || '上游#' + b.upstream_id) + ' / ' + b.model_name),
+                  ],
+                ),
               default: () => tip,
             },
           ),
@@ -192,17 +194,18 @@ const columns = computed<DataTableColumns<ModelAlias>>(() => [
       })
       const rest = bindings.length - shown.length
       if (rest > 0) {
-        nodes.push(h('button', { class: 'chip', style: 'cursor: pointer', onClick: () => toggleBindings(row.id) }, `+${rest}`))
+        chainNodes.push(h('button', { class: 'chip', style: 'cursor: pointer; height: 28px', onClick: () => toggleBindings(row.id) }, '+' + rest))
       } else if (expanded && bindings.length > 3) {
-        nodes.push(h('button', { class: 'chip', style: 'cursor: pointer', onClick: () => toggleBindings(row.id) }, '收起'))
+        chainNodes.push(h('button', { class: 'chip', style: 'cursor: pointer; height: 28px', onClick: () => toggleBindings(row.id) }, '收起'))
       }
-      return h('div', { style: 'display: flex; align-items: center; gap: 6px; flex-wrap: wrap' }, nodes)
+      nodes.push(h('div', { style: 'display: flex; align-items: center; gap: 6px; flex-wrap: wrap' }, chainNodes))
+      return h('div', { style: 'display:flex;flex-direction:column;gap:6px;align-items:flex-start;padding:2px 0' }, nodes)
     },
   },
   {
     title: '一键切换配置',
     key: 'profiles',
-    width: 220,
+    width: 210,
     render(row) {
       const names = profileNamesOf(row)
       if (names.length <= 1) {
@@ -214,7 +217,7 @@ const columns = computed<DataTableColumns<ModelAlias>>(() => [
           value: normalizeProfileName(row.active_profile || ''),
           size: 'small',
           disabled: switching.value === row.id,
-          style: 'display: flex; flex-wrap: wrap; gap: 4px',
+          style: 'display: inline-flex; flex-wrap: wrap; gap: 4px',
           'onUpdate:value': (v: string) => { void switchProfile(row, v) },
         },
         { default: () => names.map((n) => h(NRadioButton, { key: n, value: n }, { default: () => profileLabel(n) })) },
@@ -222,24 +225,19 @@ const columns = computed<DataTableColumns<ModelAlias>>(() => [
     },
   },
   {
-    title: '创建时间',
-    key: 'created_at',
-    width: 170,
-    render: (row) => h('span', { style: 'color: var(--text-3); font-size: var(--t-sm)' }, formatTime(row.created_at || '')),
-  },
-  {
     title: '操作',
     key: 'actions',
-    width: 150,
+    width: 140,
+    align: 'right',
     render(row) {
-      return h(NSpace, { size: 4 }, {
+      return h(NSpace, { size: 4, justify: 'end' }, {
         default: () => [
-          h(NButton, { size: 'small', onClick: () => openEdit(row) }, { default: () => '编辑' }),
+          h(NButton, { size: 'small', secondary: true, onClick: () => openEdit(row) }, { default: () => '编辑' }),
           h(
             NPopconfirm,
             { onPositiveClick: () => { del(row.id) } },
             {
-              trigger: () => h(NButton, { size: 'small', type: 'error', quaternary: true }, { default: () => '删除' }),
+              trigger: () => h(NButton, { size: 'small', quaternary: true }, { default: () => '删除' }),
               default: () => '确定删除此别名？删除后使用该别名的请求将失败。',
             },
           ),
@@ -286,13 +284,6 @@ function openEdit(row: ModelAlias) {
   for (const p of profiles) for (const b of p.bindings) ensureModelOptions(b.upstream_id)
   showModal.value = true
 }
-
-const activeProfileOptions = computed(() =>
-  form.value.profiles.map((p) => {
-    const name = normalizeProfileName(p.name)
-    return { label: profileLabel(name), value: name }
-  }),
-)
 
 function addBinding(p: ProfileForm) {
   p.bindings.push(blankBinding())
@@ -423,30 +414,32 @@ onMounted(load)
 
 <template>
   <div>
-    <PageHeader title="模型别名">
-      固定对外模型名：客户端直接请求别名（无需 <code class="chip">upstream/model</code> 格式），网关按绑定顺序尝试，失败自动切换到下一个绑定；一个别名可存多套配置，列表页可一键切换当前生效配置
+    <PageHeader
+      crumb="网关 / 模型别名"
+      title="模型别名"
+      description="固定对外模型名（优先于 upstream/model 直拼），按绑定顺序故障转移；多套配置一键切换当前生效项"
+    >
       <template #actions>
-        <div class="header-actions">
-          <n-button quaternary circle :loading="loading" aria-label="刷新" title="刷新" @click="load">
-            <template #icon><AppIcon name="refresh" :size="16" /></template>
-          </n-button>
-        </div>
+        <n-button quaternary circle :loading="loading" aria-label="刷新" title="刷新" @click="load">
+          <template #icon><AppIcon name="refresh" :size="16" /></template>
+        </n-button>
+        <n-button type="primary" @click="openCreate">
+          <template #icon><AppIcon name="plus" :size="14" /></template>
+          新增别名
+        </n-button>
       </template>
     </PageHeader>
 
     <n-card title="别名列表" class="panel">
       <template #header-extra>
-        <n-button type="primary" size="small" @click="openCreate">
-          <template #icon><AppIcon name="plus" :size="14" /></template>
-          新增别名
-        </n-button>
+        <span class="muted">按序号故障转移 · 虚线节点自动跳过</span>
       </template>
       <n-data-table
         :bordered="false"
         :columns="columns"
         :data="aliases"
         :loading="loading"
-        :scroll-x="1020"
+        :scroll-x="980"
       >
         <template #empty>
           <EmptyState title="还没有模型别名" hint="新增一个别名，把对外模型名固定下来" />
@@ -466,12 +459,15 @@ onMounted(load)
           <n-form-item label="对外模型名">
             <n-input v-model:value="form.name" placeholder="客户端请求时使用的模型名，如：claude-sonnet 或 my-gpt" />
           </n-form-item>
-          <n-form-item label="多套配置（每套是一条独立绑定链，保存后可在列表页一键切换）">
+          <n-form-item label="多套配置（每套是一条独立绑定链，可在列表页一键切换）">
             <div class="profiles">
-              <n-form-item label="当前生效配置" :show-feedback="false">
-                <n-select v-model:value="form.activeProfile" :options="activeProfileOptions" class="profile-select" />
-              </n-form-item>
               <n-tabs v-model:value="activeTab" type="card" animated>
+                <template #suffix>
+                  <n-button size="small" secondary dashed style="margin-left: 8px" @click="addProfile">
+                    <template #icon><AppIcon name="plus" :size="13" /></template>
+                    添加配置
+                  </n-button>
+                </template>
                 <n-tab-pane
                   v-for="(p, pi) in form.profiles"
                   :key="pi"
@@ -479,11 +475,24 @@ onMounted(load)
                   :tab="profileLabel(normalizeProfileName(p.name))"
                 >
                   <div class="profile-tools">
-                    <n-input
-                      :value="p.name"
-                      placeholder="配置名，如：峰期 / 谷期 / 节假日"
-                      @update:value="(v: string) => renameProfile(p, v)"
-                    />
+                    <div class="profile-name-edit">
+                      <span class="field-mini-label">配置名称</span>
+                      <n-input
+                        :value="p.name"
+                        size="small"
+                        placeholder="配置名，如：峰期 / 谷期"
+                        @update:value="(v: string) => renameProfile(p, v)"
+                      />
+                    </div>
+                    <div class="active-switch" title="网关只解析「当前生效配置」这一套绑定链">
+                      <span class="active-label">当前生效配置</span>
+                      <n-switch
+                        size="small"
+                        :value="normalizeProfileName(form.activeProfile) === normalizeProfileName(p.name)"
+                        :aria-label="'将 ' + profileLabel(normalizeProfileName(p.name)) + ' 设为当前生效配置'"
+                        @update:value="(v: boolean) => { if (v) form.activeProfile = normalizeProfileName(p.name) }"
+                      />
+                    </div>
                     <n-button
                       size="small"
                       quaternary
@@ -495,11 +504,13 @@ onMounted(load)
                     </n-button>
                   </div>
                   <div class="binding-list">
-                    <div v-for="(b, i) in p.bindings" :key="i" class="binding-row">
-                      <span class="binding-order mono">{{ i + 1 }}</span>
+                    <div v-for="(b, i) in p.bindings" :key="i" class="binding-row" :class="{ primary: i === 0 }">
+                      <span class="binding-order mono" :class="{ first: i === 0 }">{{ i + 1 }}</span>
+                      <span v-if="i === 0" class="first-tag">首选</span>
                       <n-select
                         :value="b.upstream_id"
                         :options="upstreamOptions"
+                        size="small"
                         placeholder="选择上游"
                         class="binding-upstream"
                         @update:value="(v: number | null) => { b.upstream_id = v; ensureModelOptions(v) }"
@@ -507,45 +518,23 @@ onMounted(load)
                       <n-select
                         v-model:value="b.model_name"
                         :options="modelOptionsFor(b.upstream_id)"
+                        size="small"
                         placeholder="模型名（可手输）"
                         filterable
                         tag
                         class="binding-model"
                       />
-                      <n-button
-                        quaternary
-                        circle
-                        size="small"
-                        :disabled="i === 0"
-                        aria-label="上移"
-                        title="上移"
-                        @click="moveBinding(p, i, -1)"
-                      >
-                        <template #icon><AppIcon name="up" :size="14" /></template>
-                      </n-button>
-                      <n-button
-                        quaternary
-                        circle
-                        size="small"
-                        :disabled="i === p.bindings.length - 1"
-                        aria-label="下移"
-                        title="下移"
-                        @click="moveBinding(p, i, 1)"
-                      >
-                        <template #icon><AppIcon name="down" :size="14" /></template>
-                      </n-button>
-                      <n-button
-                        quaternary
-                        circle
-                        size="small"
-                        type="error"
-                        :disabled="p.bindings.length <= 1"
-                        aria-label="删除该绑定"
-                        title="删除该绑定"
-                        @click="removeBinding(p, i)"
-                      >
-                        <template #icon><AppIcon name="close" :size="14" /></template>
-                      </n-button>
+                      <div class="binding-actions">
+                        <n-button quaternary circle size="small" :disabled="i === 0" aria-label="上移" title="上移" @click="moveBinding(p, i, -1)">
+                          <template #icon><AppIcon name="up" :size="14" /></template>
+                        </n-button>
+                        <n-button quaternary circle size="small" :disabled="i === p.bindings.length - 1" aria-label="下移" title="下移" @click="moveBinding(p, i, 1)">
+                          <template #icon><AppIcon name="down" :size="14" /></template>
+                        </n-button>
+                        <n-button quaternary circle size="small" type="error" :disabled="p.bindings.length <= 1" aria-label="删除该绑定" title="删除该绑定" @click="removeBinding(p, i)">
+                          <template #icon><AppIcon name="close" :size="14" /></template>
+                        </n-button>
+                      </div>
                     </div>
                     <n-button dashed block size="small" @click="addBinding(p)">
                       <template #icon><AppIcon name="plus" :size="13" /></template>
@@ -554,10 +543,6 @@ onMounted(load)
                   </div>
                 </n-tab-pane>
               </n-tabs>
-              <n-button dashed block size="small" @click="addProfile">
-                <template #icon><AppIcon name="plus" :size="13" /></template>
-                添加配置（如：峰期 / 谷期 / 节假日）
-              </n-button>
             </div>
           </n-form-item>
         </n-form>
@@ -573,33 +558,45 @@ onMounted(load)
 </template>
 
 <style scoped>
-.header-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: var(--s2);
-}
 .profiles {
   width: 100%;
   display: flex;
   flex-direction: column;
   gap: var(--s3);
 }
-.profile-select {
-  width: 100%;
-  max-width: 320px;
-}
 .profile-tools {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: var(--s2);
+  gap: var(--s2) var(--s3);
   margin-bottom: var(--s3);
+  padding: 10px 12px;
+  border-radius: var(--r-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
 }
-.profile-tools .n-input {
+.profile-name-edit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   flex: 1 1 200px;
-  min-width: 160px;
+  min-width: 180px;
+}
+.field-mini-label,
+.active-label {
+  font-size: var(--t-sm);
+  color: var(--text-3);
+  white-space: nowrap;
+}
+.active-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: var(--bg-elevated);
+  white-space: nowrap;
 }
 .binding-list {
   width: 100%;
@@ -613,19 +610,43 @@ onMounted(load)
   flex-wrap: wrap;
   gap: var(--s2);
 }
-.binding-upstream {
-  flex: 0 1 220px;
-  min-width: 160px;
-}
-.binding-model {
-  flex: 1 1 200px;
-  min-width: 160px;
-}
 .binding-order {
   flex: none;
-  width: 18px;
-  text-align: center;
-  color: var(--text-3);
-  font-size: var(--t-sm);
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-strong);
+  color: var(--text-2);
+  font-size: var(--t-xs);
+}
+.binding-order.first {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--accent-fg);
+  font-weight: 600;
+}
+.first-tag {
+  font-size: 11px;
+  color: var(--accent-text);
+  flex: none;
+}
+.binding-upstream {
+  flex: 0 1 200px;
+  min-width: 150px;
+}
+.binding-model {
+  flex: 1 1 190px;
+  min-width: 150px;
+}
+.binding-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex: none;
+  margin-left: auto;
 }
 </style>

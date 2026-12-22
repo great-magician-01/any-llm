@@ -168,5 +168,7 @@ describe('调色板对比度底线', () => {
     // 正文对底色、次要文字对次级表面（输入框、表头）
     expect(contrast(c.text2, c.bg)).toBeGreaterThanOrEqual(7)
     expect(contrast(c.text3, c.subtle)).toBeGreaterThanOrEqual(4.5)
+    // 弱文字在卡片表面也必须满足 AA 4.5:1（旧版 text4 只有约 2.6:1）
+    expect(contrast(c.text4, c.elevated)).toBeGreaterThanOrEqual(4.5)
   })
 })

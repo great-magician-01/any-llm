@@ -207,12 +207,19 @@ const distSlices = computed(() => {
 })
 const compSlices = computed(() => {
   const uncached = Math.max(0, totals.value.prompt - cacheTokens.value.read)
+  // 互斥口径：非缓存输入 + 缓存读取 + 输出 = 总 Token；推理是输出的子集，不重复相加
   return [
     { name: '输入（非缓存）', value: uncached, color: 'var(--chart-1)' },
     { name: '输出', value: totals.value.completion, color: 'var(--chart-2)' },
     { name: '缓存读取', value: cacheTokens.value.read, color: 'var(--ok)' },
-    { name: '推理', value: reasoningTokens.value, color: 'var(--chart-5)' },
   ].filter((s) => s.value > 0)
+})
+const rateDomain = computed<[number, number]>(() => {
+  const vals = daily.value.filter((d) => d.request_count > 0).map((d) => (d.ok_count / d.request_count) * 100)
+  if (!vals.length) return [90, 100]
+  const minV = Math.min(...vals)
+  const lo = Math.max(0, Math.min(96, Math.floor(minV) - 1))
+  return [lo, 100]
 })
 const cacheTokens = computed(() => {
   // 汇总接口不含缓存/推理字段，按当前范围从汇总无法得出 —— 见下方 loadRangeExtras
@@ -250,32 +257,30 @@ const summaryColumns = computed<DataTableColumns<UsageSummary>>(() => [
   {
     title: groupBy.value === 'key' ? '密钥' : groupBy.value === 'upstream' ? '上游' : '模型',
     key: 'group_key',
-    minWidth: 160,
+    minWidth: 170,
     ellipsis: { tooltip: true },
-    // 按密钥汇总时附上 #id：同名 key（软删后重建）的多行靠它区分
-    render: (row) => h('span', { class: 'mono', style: 'font-size: var(--t-sm); font-weight: 600; color: var(--text-1)' }, [
+    render: (row) => h('span', { class: 'mono num-nw', style: 'font-size: var(--t-sm); font-weight: 600; color: var(--text-1)' }, [
       row.group_key,
-      row.ext_key_id != null ? h('span', { style: 'color: var(--text-4); font-weight: 400' }, ` #${row.ext_key_id}`) : null,
+      row.ext_key_id != null ? h('span', { style: 'color: var(--text-4); font-weight: 400' }, ' #' + row.ext_key_id) : null,
     ]),
   },
-  { title: '请求数', key: 'request_count', width: 90, render: (row) => h('span', { class: 'mono' }, formatInt(row.request_count)) },
-  { title: '总 Token', key: 'total_tokens', width: 110, render: (row) => h('span', { class: 'mono', style: 'color: var(--accent-text); font-weight: 600' }, formatInt(row.total_tokens)) },
-  { title: '输入 Token', key: 'prompt_tokens', width: 100, render: (row) => h('span', { class: 'mono' }, formatInt(row.prompt_tokens)) },
-  { title: '输出 Token', key: 'completion_tokens', width: 100, render: (row) => h('span', { class: 'mono' }, formatInt(row.completion_tokens)) },
-  { title: '成功', key: 'ok_count', width: 80, render: (row) => h('span', { class: 'mono', style: 'color: var(--ok)' }, formatInt(row.ok_count)) },
-  { title: '失败', key: 'error_count', width: 80, render: (row) => h('span', { class: 'mono', style: row.error_count > 0 ? 'color: var(--err)' : 'color: var(--text-4)' }, formatInt(row.error_count)) },
+  { title: '请求数', key: 'request_count', width: 96, align: 'right', render: (row) => h('span', { class: 'mono num-nw' }, formatInt(row.request_count)) },
+  { title: '总 Token', key: 'total_tokens', width: 126, align: 'right', render: (row) => h('span', { class: 'mono num-nw', style: 'color: var(--accent-text); font-weight: 600' }, formatInt(row.total_tokens)) },
+  { title: '输入 Token', key: 'prompt_tokens', width: 122, align: 'right', render: (row) => h('span', { class: 'mono num-nw' }, formatInt(row.prompt_tokens)) },
+  { title: '输出 Token', key: 'completion_tokens', width: 122, align: 'right', render: (row) => h('span', { class: 'mono num-nw' }, formatInt(row.completion_tokens)) },
   {
-    title: '成功率',
-    key: 'rate',
-    width: 90,
-    render: (row) => h('span', { class: 'mono' }, formatPercent(row.ok_count, row.request_count)),
+    title: '成功 / 失败',
+    key: 'ok_count',
+    width: 156,
+    align: 'right',
+    render: (row) => h('span', { class: 'mono num-nw' }, [
+      h('span', { style: 'color: var(--ok)' }, formatInt(row.ok_count)),
+      h('span', { style: 'color: var(--text-4); margin: 0 4px' }, '/'),
+      h('span', { style: row.error_count > 0 ? 'color: var(--err)' : 'color: var(--text-4)' }, formatInt(row.error_count)),
+    ]),
   },
-  {
-    title: '平均 Token/s',
-    key: 'avg_tokens_per_sec',
-    width: 120,
-    render: (row) => h('span', { class: 'mono', style: row.avg_tokens_per_sec > 0 ? 'color: var(--accent-text)' : 'color: var(--text-4)' }, row.avg_tokens_per_sec > 0 ? row.avg_tokens_per_sec.toFixed(1) : '—'),
-  },
+  { title: '成功率', key: 'rate', width: 92, align: 'right', render: (row) => h('span', { class: 'mono num-nw' }, formatPercent(row.ok_count, row.request_count)) },
+  { title: '平均 Token/s', key: 'avg_tokens_per_sec', width: 118, align: 'right', render: (row) => h('span', { class: 'mono num-nw', style: row.avg_tokens_per_sec > 0 ? 'color: var(--accent-text)' : 'color: var(--text-4)' }, row.avg_tokens_per_sec > 0 ? row.avg_tokens_per_sec.toFixed(1) : '—') },
 ])
 
 function renderFailureDetails(row: UsageRecord) {
@@ -296,26 +301,22 @@ function renderFailureDetails(row: UsageRecord) {
 }
 
 const recordColumns: DataTableColumns<UsageRecord> = [
-  { title: '时间', key: 'created_at', width: 165, render: (row) => h('span', { class: 'mono', style: 'font-size: var(--t-sm)' }, formatTime(row.created_at)) },
-  { title: '上游', key: 'upstream_name', width: 130, ellipsis: { tooltip: true } },
-  // 模型列给最小宽度吸收剩余空间；其余列定宽，配合表格 scroll-x，
-  // 窄屏横向滚动而不是把模型名压成 "d..." 之类的省略
-  { title: '模型', key: 'model', minWidth: 180, ellipsis: { tooltip: true }, render: (row) => h('span', { class: 'mono', style: 'font-size: var(--t-sm)' }, row.model) },
-  { title: '入格式', key: 'in_format', width: 96, render: (row) => h(NTag, { size: 'small', bordered: false }, { default: () => row.in_format }) },
-  { title: '出格式', key: 'up_format', width: 96, render: (row) => h(NTag, { size: 'small', bordered: false, type: 'info' }, { default: () => row.up_format }) },
-  { title: '总 Token', key: 'total_tokens', width: 90, render: (row) => h('span', { class: 'mono', style: 'font-weight: 600' }, formatInt(row.total_tokens)) },
-  { title: '输入', key: 'prompt_tokens', width: 80, render: (row) => h('span', { class: 'mono' }, formatInt(row.prompt_tokens)) },
-  { title: '输出', key: 'completion_tokens', width: 80, render: (row) => h('span', { class: 'mono' }, formatInt(row.completion_tokens)) },
-  { title: '缓存命中', key: 'cache_read_tokens', width: 90, render: (row) => h('span', { class: 'mono', style: row.cache_read_tokens > 0 ? 'color: var(--ok)' : 'color: var(--text-4)' }, formatInt(row.cache_read_tokens)) },
-  { title: 'Token/s', key: 'speed', width: 90, render: (row) => h('span', { class: 'mono', style: row.duration_ms > 0 && row.completion_tokens > 0 ? 'color: var(--accent-text); font-weight: 600' : 'color: var(--text-4)' }, formatSpeed(row.completion_tokens, row.duration_ms)) },
+  { title: '时间', key: 'created_at', width: 156, render: (row) => h('span', { class: 'mono num-nw', style: 'font-size: var(--t-sm); color: var(--text-3)' }, formatTime(row.created_at)) },
+  { title: '上游', key: 'upstream_name', width: 118, ellipsis: { tooltip: true }, render: (row) => h('span', { class: 'num-nw', style: 'font-size: var(--t-sm)' }, row.upstream_name) },
+  { title: '模型', key: 'model', minWidth: 136, ellipsis: { tooltip: true }, render: (row) => h('span', { class: 'mono num-nw', style: 'font-size: var(--t-sm); color: var(--text-1)' }, row.model) },
+  { title: '格式转换', key: 'in_format', width: 154, render: (row) => h('span', { class: 'mono num-nw', style: 'font-size: 12px; color: var(--text-3)', title: row.in_format + ' → ' + row.up_format }, row.in_format + ' → ' + row.up_format) },
+  { title: '输入', key: 'prompt_tokens', width: 86, align: 'right', render: (row) => h('span', { class: 'mono num-nw', style: 'font-size: var(--t-sm)' }, formatInt(row.prompt_tokens)) },
+  { title: '输出', key: 'completion_tokens', width: 82, align: 'right', render: (row) => h('span', { class: 'mono num-nw', style: 'font-size: var(--t-sm)' }, formatInt(row.completion_tokens)) },
+  { title: 'Token/s', key: 'speed', width: 80, align: 'right', render: (row) => h('span', { class: 'mono num-nw', style: row.duration_ms > 0 && row.completion_tokens > 0 ? 'color: var(--accent-text); font-weight: 600; font-size: var(--t-sm)' : 'color: var(--text-4)' }, formatSpeed(row.completion_tokens, row.duration_ms)) },
+  { title: '缓存命中', key: 'cache_read_tokens', width: 92, align: 'right', render: (row) => h('span', { class: 'mono num-nw', style: 'font-size: var(--t-sm); color: ' + (row.cache_read_tokens > 0 ? 'var(--ok)' : 'var(--text-4)') }, row.cache_read_tokens > 0 ? formatInt(row.cache_read_tokens) : '—') },
   {
     title: '状态',
     key: 'status',
-    width: 110,
+    width: 136,
     render: (row) => {
       const ok = row.status === 'ok'
       const tag = h(NTag, { size: 'small', bordered: false, type: ok ? 'success' : 'error' }, { default: () => (ok ? '成功' : '失败') })
-      return h('div', { style: 'display: flex; gap: 4px; align-items: center' }, [
+      return h('div', { style: 'display: flex; gap: 4px; align-items: center; white-space: nowrap' }, [
         ok ? tag : h(NTooltip, { trigger: 'hover' }, { trigger: () => tag, default: () => renderFailureDetails(row) }),
         row.stream ? h(NTag, { size: 'tiny', bordered: false, quaternary: true, type: 'info' }, { default: () => '流式' }) : null,
       ])
@@ -328,7 +329,7 @@ onMounted(loadAll)
 
 <template>
   <div>
-    <PageHeader title="用量统计" description="按模型 / 上游 / 密钥查看请求量与 Token 消耗">
+    <PageHeader crumb="观测 / 用量统计" title="用量统计" description="按模型、上游或密钥拆解请求量与 Token 消耗">
       <template #actions>
         <n-button quaternary circle :loading="loading" aria-label="刷新" title="刷新" @click="loadAll">
           <template #icon><AppIcon name="refresh" :size="16" /></template>
@@ -359,15 +360,17 @@ onMounted(loadAll)
             </button>
           </div>
         </template>
-        <div class="seg legend">
+        <div class="legend-inline trend-legend">
           <button
             v-for="t in trendLegend"
             :key="t.key"
             type="button"
-            :class="{ on: t.on }"
+            class="legend-item"
+            :class="{ off: !t.on }"
+            :aria-pressed="t.on"
             @click="toggleTrend(t.key)"
           >
-            <span class="legend-dot" :style="{ background: t.color, opacity: t.on ? 1 : 0.35 }"></span>{{ t.label }}
+            <span class="legend-swatch" :style="{ background: t.color }"></span>{{ t.label }}
           </button>
         </div>
         <BarChart
@@ -388,6 +391,7 @@ onMounted(loadAll)
           mode="grouped"
           :format-value="formatInt"
           :line="rateLine"
+          :line-domain="rateDomain"
           :format-line="(n: number) => n.toFixed(0) + '%'"
         />
       </n-card>
@@ -410,14 +414,17 @@ onMounted(loadAll)
 
       <n-card title="Token 构成" class="panel chart-card">
         <div v-if="compSlices.length" class="donut-row">
-          <DonutChart :slices="compSlices" :size="168" center-label="合计" :format-value="formatCompact" />
-          <ul class="donut-legend">
-            <li v-for="s in compSlices" :key="s.name">
-              <span class="legend-dot" :style="{ background: s.color }"></span>
-              <span class="legend-name">{{ s.name }}</span>
-              <span class="legend-val mono">{{ formatCompact(s.value) }}</span>
-            </li>
-          </ul>
+          <DonutChart :slices="compSlices" :size="164" center-label="总 Token" :center-value="formatCompact(totals.tokens)" :format-value="formatCompact" />
+          <div class="comp-right">
+            <ul class="donut-legend">
+              <li v-for="s in compSlices" :key="s.name">
+                <span class="legend-dot" :style="{ background: s.color }"></span>
+                <span class="legend-name">{{ s.name }}</span>
+                <span class="legend-val mono">{{ formatCompact(s.value) }}</span>
+              </li>
+            </ul>
+            <p v-if="reasoningTokens > 0" class="comp-note">推理 {{ formatCompact(reasoningTokens) }} 已含在输出内，不重复相加</p>
+          </div>
         </div>
         <EmptyState v-else title="当前范围暂无数据" hint="换个时间范围再看看" />
       </n-card>
@@ -475,7 +482,7 @@ onMounted(loadAll)
           :columns="summaryColumns"
           :data="summaries"
           :loading="loading"
-          :scroll-x="930"
+          :scroll-x="990"
         >
           <template #empty>
             <EmptyState title="当前范围暂无汇总数据" hint="换个时间范围或统计维度再看看" />
@@ -505,7 +512,7 @@ onMounted(loadAll)
           :columns="recordColumns"
           :data="records"
           :loading="loading"
-          :scroll-x="1210"
+          :scroll-x="1100"
           remote
           :pagination="{ page: page, pageSize, itemCount: total, onChange: (p: number) => { page = p; loadRecords() } }"
         >
@@ -530,6 +537,13 @@ onMounted(loadAll)
 /* 卡片头部里的筛选条用共享 .toolbar，卡片内不需要它的下边距 */
 .card-toolbar {
   margin-bottom: 0;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: var(--s2);
+  white-space: nowrap;
+}
+.card-toolbar .toolbar-label {
+  white-space: nowrap;
 }
 .chart-grid {
   margin-top: var(--s5);
@@ -550,8 +564,21 @@ onMounted(loadAll)
   margin-top: var(--s5);
 }
 /* 图例：复用共享的 .seg 分段控件 */
-.legend {
+.trend-legend {
   margin-bottom: var(--s3);
+}
+.comp-right {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.comp-note {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--text-4);
 }
 .legend-dot {
   width: 8px;

@@ -143,19 +143,17 @@ function statusOf(w: QuotaWindowView): QuotaStatus {
 }
 .bal-windows {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px 18px;
-}
-@media (max-width: 640px) {
-  .bal-windows {
-    grid-template-columns: 1fr;
-  }
+  grid-template-columns: 1fr;
+  gap: 6px;
 }
 .w-text {
   display: block;
   margin-bottom: 3px;
   font-size: var(--t-sm);
   color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .dim .w-text {
   color: var(--text-4);

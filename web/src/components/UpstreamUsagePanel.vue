@@ -53,7 +53,7 @@ function statusOf(q: Quota): QuotaStatus {
 </script>
 
 <template>
-  <n-card title="上游用量" class="panel">
+  <n-card title="上游用量与配额" class="panel">
     <EmptyState v-if="rows.length === 0" title="暂无上游" />
     <div v-else class="up-list">
       <div
@@ -68,16 +68,13 @@ function statusOf(q: Quota): QuotaStatus {
         </div>
         <div class="up-quotas">
           <div v-for="q in quotas(u)" :key="q.label" class="up-quota">
-            <span class="q-text mono">{{ q.text }}</span>
-            <n-progress
-              v-if="q.limit > 0"
-              type="line"
-              :percentage="pct(q)"
-              :status="statusOf(q)"
-              :height="4"
-              :show-indicator="false"
-              border-radius="2px"
-            />
+            <div class="q-row">
+              <span class="q-text mono">{{ q.text }}</span>
+              <span v-if="q.limit > 0" class="q-pct mono">{{ pct(q) }}%</span>
+            </div>
+            <div class="q-track" :class="{ muted: q.limit <= 0 }">
+              <i v-if="q.limit > 0" :class="statusOf(q)" :style="{ width: pct(q) + '%' }"></i>
+            </div>
           </div>
         </div>
       </div>
@@ -118,18 +115,51 @@ function statusOf(q: Quota): QuotaStatus {
 .up-quotas {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 4px 18px;
+  gap: 12px;
 }
 @media (max-width: 640px) {
   .up-quotas {
     grid-template-columns: 1fr;
   }
 }
-.q-text {
+.q-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 5px;
+}
+.q-pct {
+  font-size: var(--t-xs);
+  color: var(--text-4);
+}
+.q-track {
+  height: 4px;
+  border-radius: 3px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+.q-track i {
   display: block;
-  margin-bottom: 3px;
-  font-size: var(--t-sm);
+  height: 100%;
+  border-radius: 3px;
+  background: var(--ok);
+}
+.q-track i.warning {
+  background: var(--warn);
+}
+.q-track i.error {
+  background: var(--err);
+}
+.q-track.muted {
+  opacity: 0.55;
+}
+.q-text {
+  font-size: var(--t-xs);
   color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .dim .q-text {
   color: var(--text-4);

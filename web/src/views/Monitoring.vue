@@ -112,6 +112,13 @@ const errorRateLine = computed(() => ({
   name: '错误率', color: 'var(--warn)',
   values: metrics.value.trend.map((p) => p.request_count > 0 ? (p.error_count / p.request_count) * 100 : null),
 }))
+// 错误率右轴自适应上限（5 的整数倍，最低 10%），避免 1~3% 在 0~100% 轴上贴地成平线
+const errorLineDomain = computed<[number, number]>(() => {
+  const vals = metrics.value.trend.map((p) => (p.request_count > 0 ? (p.error_count / p.request_count) * 100 : 0))
+  const maxV = vals.length ? Math.max(...vals) : 0
+  const hi = Math.max(10, Math.ceil((maxV * 1.35) / 5) * 5)
+  return [0, hi]
+})
 const histogramSeries = computed(() => [{
   name: '调用次数', color: 'var(--chart-1)',
   values: metrics.value.histogram.map((b) => b.count),
@@ -131,10 +138,12 @@ const upstreamColumns: DataTableColumns<UpstreamMetrics> = [
   },
   { title: '调用量', key: 'request_count', width: 100, render: (row) => h('span', { class: 'mono' }, formatInt(row.request_count)) },
   {
-    title: '错误率', key: 'error_rate', width: 110,
-    render: (row) => h('span', {
-      class: 'mono', style: row.error_count > 0 ? 'color: var(--err); font-weight: 600' : 'color: var(--text-4)',
-    }, [formatPercent(row.error_count, row.request_count), row.request_count ? ` (${row.error_count})` : '']),
+    title: '错误率', key: 'error_rate', width: 118, align: 'right',
+    render: (row) => {
+      const rate = row.request_count > 0 ? row.error_count / row.request_count : 0
+      const style = rate >= 0.05 ? 'color: var(--err); font-weight: 600' : rate >= 0.03 ? 'color: var(--warn); font-weight: 600' : row.error_count > 0 ? 'color: var(--text-2)' : 'color: var(--text-4)'
+      return h('span', { class: 'mono num-nw', style }, [formatPercent(row.error_count, row.request_count), row.request_count ? ' (' + row.error_count + ')' : ''])
+    },
   },
   { title: '平均耗时', key: 'avg_duration_ms', width: 110, render: (row) => h('span', { class: 'mono' }, row.request_count ? formatDuration(row.avg_duration_ms) : '—') },
   {
@@ -181,7 +190,7 @@ const cooldownColumns: DataTableColumns<CooldownMetric> = [
 
 <template>
   <div>
-    <PageHeader title="运行监控" description="请求、延迟与上游调度状态，每 10 秒自动刷新">
+    <PageHeader crumb="观测 / 运行监控" title="运行监控" description="请求、延迟与上游调度状态，每 10 秒自动刷新">
       <template #actions>
         <div class="monitoring-actions">
           <span class="muted">最后更新 <span class="mono">{{ lastUpdated || '—' }}</span></span>
@@ -219,9 +228,10 @@ const cooldownColumns: DataTableColumns<CooldownMetric> = [
         <BarChart
           :labels="trendLabels"
           :series="requestSeries"
-          mode="grouped"
+          mode="stacked"
           :format-value="formatInt"
           :line="errorRateLine"
+          :line-domain="errorLineDomain"
           :format-line="(n: number) => n.toFixed(0) + '%'"
         />
       </n-card>
@@ -275,9 +285,15 @@ const cooldownColumns: DataTableColumns<CooldownMetric> = [
       </n-card>
     </div>
 
-    <n-alert type="info" :bordered="false" title="统计口径" class="metrics-note">
-      历史指标按实际的上游调用尝试统计，别名故障转移的各次调用分别计入；流式耗时包含整个流。鉴权失败、无可用路由、并发全满和冷却跳过未发起上游调用，不计入历史请求量。并发与冷却是当前进程的内存状态，重启后清零。
-    </n-alert>
+    <details class="note-fold metrics-note">
+      <summary class="note-summary">
+        <AppIcon name="info" :size="14" />
+        <span>统计口径说明（点击展开）</span>
+      </summary>
+      <p class="note-body">
+        历史指标按实际的上游调用尝试统计，别名故障转移的各次调用分别计入；流式耗时包含整个流。鉴权失败、无可用路由、并发全满和冷却跳过未发起上游调用，不计入历史请求量。并发与冷却是当前进程的内存状态，重启后清零。
+      </p>
+    </details>
   </div>
 </template>
 
@@ -319,11 +335,6 @@ const cooldownColumns: DataTableColumns<CooldownMetric> = [
 /* 底部说明：压低密度，别抢图表的注意力 */
 .metrics-note {
   margin-top: var(--s5);
-}
-.metrics-note :deep(.n-alert-body__content) {
-  font-size: var(--t-sm);
-  line-height: 1.65;
-  color: var(--text-3);
 }
 @media (max-width: 1100px) {
   .chart-grid {

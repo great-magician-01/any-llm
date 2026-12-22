@@ -16,6 +16,7 @@ const icons = {
   refresh:
     '<path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/>',
   bolt: '<path d="M13 2 3 14h7l-1 8 11-14h-7l1-6z"/>',
+  info: '<circle cx="12" cy="12" r="9"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
   pulse: '<path d="M22 12h-4l-3 9L9 3l-3 9H2"/>',
   plus: '<path d="M12 5v14"/><path d="M5 12h14"/>',
   copy: '<rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>',
