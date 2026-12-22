@@ -5,7 +5,7 @@ import type { DataTableColumns, DropdownOption } from 'naive-ui'
 import { listKeys, deleteKey, getKeyUsage, type ExtKey, type UsageTotals } from '@/api/keys'
 import { listUpstreams, listModels } from '@/api/upstreams'
 import { listAliases } from '@/api/aliases'
-import { formatInt } from '@/utils/format'
+import { formatCompact, formatInt } from '@/utils/format'
 import { buildOmpYaml } from '@/utils/ompConfig'
 import { buildDshYaml } from '@/utils/dshConfig'
 import { buildPiJson } from '@/utils/piConfig'
@@ -13,7 +13,7 @@ import { buildOpencodeJson } from '@/utils/opencodeConfig'
 import { collectExportModels, filterAllowedModels } from '@/utils/exportModels'
 import { useKeyForms } from '@/composables/useKeyForms'
 import { useClipboard } from '@/composables/useClipboard'
-import { useContainerWidth, fitColumns, fitScrollX, KEYS_FIT_COLUMNS } from '@/composables/useTableFit'
+import { useContainerWidth, fitColumns, KEYS_FIT_COLUMNS } from '@/composables/useTableFit'
 import { errText } from '@/utils/errText'
 import { quotaPercent, quotaStatus } from '@/utils/quota'
 import AppIcon from '@/components/AppIcon.vue'
@@ -83,31 +83,31 @@ const endpoints = computed(() => [
 const tableBox = ref<HTMLElement | null>(null)
 const { width: tableWidth } = useContainerWidth(tableBox)
 const colW = computed(() => fitColumns(tableWidth.value, KEYS_FIT_COLUMNS))
-const scrollX = computed(() => fitScrollX(colW.value, tableWidth.value))
+const scrollX = computed(() => {
+  const sum = Object.values(colW.value).reduce((a, b) => a + b, 0)
+  return Math.max(sum, tableWidth.value || 0, 1080)
+})
 
 const columns = computed<DataTableColumns<ExtKey>>(() => [
-  { title: '名称', key: 'label', width: colW.value.label, render: (row) => h('span', { style: 'font-weight: 600; color: var(--text-1)' }, row.label) },
+  {
+    title: '名称 / 备注',
+    key: 'label',
+    width: colW.value.label,
+    render: (row) => h('div', { style: 'min-width:0;overflow:hidden' }, [
+      h('div', { style: 'font-weight: 600; color: var(--text-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis', title: row.label }, row.label),
+      h('div', { style: 'margin-top: 3px; font-size: 11.5px; color: var(--text-4); white-space: nowrap; overflow: hidden; text-overflow: ellipsis', title: row.remark || undefined }, row.remark || '—'),
+    ]),
+  },
   {
     title: 'Key',
     key: 'key',
     width: colW.value.key,
-    // naive-ui 表格自带 word-break: break-word（允许任意点断行）：38 位 key
-    // 是无空格长串，列一旦被压窄就逐字竖排、行高爆炸。共享 .chip 是 inline-flex
-    //（文字不会有省略号），这里改成块级盒 + min-width: 0，让它在 flex 里可
-    // 收缩并正常省略，复制按钮不压缩。
     render: (row) => h('div', { style: 'display: flex; align-items: center; gap: 6px; min-width: 0' }, [
-      h('code', { class: 'mono chip', style: 'display: block; line-height: 20px; flex: 1 1 auto; min-width: 0' }, row.key),
-      h(
-        NTooltip,
-        { trigger: 'hover' },
-        {
-          trigger: () =>
-            h(NButton, { size: 'small', quaternary: true, 'aria-label': '复制密钥', title: '复制密钥', style: 'flex-shrink: 0', onClick: (e: MouseEvent) => copyText(row.key, e) }, {
-              icon: () => h(AppIcon, { name: 'copy', size: 13 }),
-            }),
-          default: () => '复制 Key',
-        },
-      ),
+      h('code', { class: 'mono chip', style: 'display: block; line-height: 20px; flex: 1 1 auto; min-width: 0; font-size: 11px; white-space: nowrap' }, row.key),
+      h(NTooltip, { trigger: 'hover' }, {
+        trigger: () => h(NButton, { size: 'small', quaternary: true, 'aria-label': '复制密钥', title: '复制密钥', style: 'flex-shrink: 0', onClick: (e: MouseEvent) => copyText(row.key, e) }, { icon: () => h(AppIcon, { name: 'copy', size: 13 }) }),
+        default: () => '复制 Key',
+      }),
     ]),
   },
   {
@@ -120,85 +120,58 @@ const columns = computed<DataTableColumns<ExtKey>>(() => [
     ]),
   },
   {
-    title: '日 token 上限',
-    key: 'daily_token_limit',
-    width: colW.value.dailyLimit,
-    render: (row) => row.daily_token_limit > 0
-      ? h('span', { class: 'mono' }, formatInt(row.daily_token_limit))
-      : h('span', { style: 'color: var(--text-4)' }, '不限'),
-  },
-  {
-    title: '月 token 上限',
-    key: 'monthly_token_limit',
-    width: colW.value.monthlyLimit,
-    render: (row) => row.monthly_token_limit > 0
-      ? h('span', { class: 'mono' }, formatInt(row.monthly_token_limit))
-      : h('span', { style: 'color: var(--text-4)' }, '不限'),
-  },
-  {
-    title: '每分钟请求上限',
-    key: 'rpm_limit',
-    width: colW.value.rpmLimit,
-    render: (row) => row.rpm_limit > 0
-      ? h('span', { class: 'mono' }, formatInt(row.rpm_limit))
-      : h('span', { style: 'color: var(--text-4)' }, '不限'),
-  },
-  {
-    title: '模型限制',
-    key: 'allowed_models',
-    width: colW.value.allowed,
-    render: (row) => {
-      const list = row.allowed_models ?? []
-      if (list.length === 0) return h('span', { style: 'color: var(--text-4)' }, '全部')
-      return h(NTooltip, { trigger: 'hover' }, {
-        trigger: () => h('span', { class: 'mono' }, `${list.length} 个`),
-        default: () => h('div', { style: 'max-width: 360px; white-space: normal; line-height: 1.6' }, list.join('、')),
-      })
-    },
-  },
-  {
     title: '今日 / 本月用量',
     key: 'usage',
     width: colW.value.usage,
     render: (row) => {
       const u = usageByKey.value[row.id]
       if (!u) return h('span', { style: 'color: var(--text-4)' }, '—')
-      // 额度条用共享 .quota / .quota-bar（4px 高、2px 圆角、令牌色），
-      // 不用 NProgress 的内联尺寸（渲染函数里的节点拿不到 scoped 样式，
-      // 版式只能内联）。
       const line = (label: string, used: number, limit: number) => {
         const status = quotaStatus(used, limit)
         const tone = status === 'error' ? ' err' : status === 'warning' ? ' warn' : ''
-        return h('div', { style: 'display: flex; flex-direction: column' }, [
-          h('span', { class: 'quota mono' }, `${label} ${formatInt(used)}${limit > 0 ? ' / ' + formatInt(limit) : ''}`),
-          limit > 0
-            ? h('div', { class: 'quota-bar' + tone }, [
-                h('i', { style: `width: ${quotaPercent(used, limit)}%` }),
-              ])
-            : null,
+        const pct = quotaPercent(used, limit)
+        const text = formatCompact(used) + ' / ' + (limit > 0 ? formatCompact(limit) : '不限')
+        const exact = formatInt(used) + (limit > 0 ? ' / ' + formatInt(limit) : '（不限）')
+        return h('div', { style: 'display: flex; align-items: center; gap: 8px; white-space: nowrap' }, [
+          h('span', { style: 'color: var(--text-4); font-size: 11.5px; flex: none; width: 14px' }, label),
+          h('span', { class: 'quota mono num-nw', style: 'flex: 1; min-width: 0; font-size: 11.5px', title: exact }, text),
+          h('div', { style: 'width: 46px; flex: none; display: flex; align-items: center' }, [
+            limit > 0
+              ? h('div', { class: 'quota-bar' + tone, style: 'width: 46px; margin-top: 0' }, [h('i', { style: 'width: ' + pct + '%' })])
+              : h('span', { style: 'font-size: 10px; color: var(--text-4); width: 46px; text-align: right' }, '∞'),
+          ]),
         ])
       }
-      return h('div', { style: 'display: flex; flex-direction: column; gap: 6px' }, [
+      return h('div', { style: 'display: flex; flex-direction: column; gap: 5px' }, [
         line('日', u.daily_tokens, row.daily_token_limit),
         line('月', u.monthly_tokens, row.monthly_token_limit),
       ])
     },
   },
   {
-    title: '备注',
-    key: 'remark',
-    width: colW.value.remark,
-    ellipsis: { tooltip: true },
-    render: (row) => (row.remark
-      ? h('span', { style: 'color: var(--text-2)' }, row.remark)
-      : h('span', { style: 'color: var(--text-4)' }, '—')),
+    title: '限速 / 权限',
+    key: 'limits',
+    width: colW.value.limits,
+    render: (row) => {
+      const list = row.allowed_models ?? []
+      const scopeText = list.length ? list.length + ' 个模型' : '全部模型'
+      const scopeNode = list.length
+        ? h(NTooltip, { trigger: 'hover' }, {
+            trigger: () => h('span', { style: 'color: var(--text-3)' }, scopeText),
+            default: () => h('div', { style: 'max-width: 360px; white-space: normal; line-height: 1.6' }, list.join('、')),
+          })
+        : h('span', { style: 'color: var(--text-4)' }, scopeText)
+      return h('div', { style: 'display: flex; flex-direction: column; gap: 3px; font-size: 12px; white-space: nowrap' }, [
+        h('span', { class: 'mono num-nw', style: 'color: var(--text-2)' }, 'RPM ' + (row.rpm_limit > 0 ? formatInt(row.rpm_limit) : '不限')),
+        scopeNode,
+      ])
+    },
   },
   {
     title: '操作',
     key: 'actions',
     width: colW.value.actions,
-    // 操作列收成「编辑 + 更多」：五套客户端配置导出与删除都在下拉里，
-    // 破坏性操作（删除）用二次确认对话框再确认一次。
+    align: 'right',
     render(row) {
       const options: DropdownOption[] = [
         { key: 'opencode', label: '导出 opencode 配置' },
@@ -209,14 +182,10 @@ const columns = computed<DataTableColumns<ExtKey>>(() => [
         { type: 'divider', key: 'divider' },
         { key: 'delete', label: () => h('span', { style: 'color: var(--err)' }, '删除密钥') },
       ]
-      return h(NSpace, { size: 8 }, {
+      return h(NSpace, { size: 6, justify: 'end' }, {
         default: () => [
-          h(NButton, { size: 'small', onClick: () => openEdit(row) }, { default: () => '编辑' }),
-          h(
-            NDropdown,
-            { trigger: 'click', options, onSelect: (k: string | number) => onRowAction(String(k), row) },
-            { default: () => h(NButton, { size: 'small' }, { default: () => '更多' }) },
-          ),
+          h(NButton, { size: 'small', secondary: true, onClick: () => openEdit(row) }, { default: () => '编辑' }),
+          h(NDropdown, { trigger: 'click', options, onSelect: (k: string | number) => onRowAction(String(k), row) }, { default: () => h(NButton, { size: 'small' }, { default: () => '更多' }) }),
         ],
       })
     },
@@ -369,8 +338,15 @@ onMounted(load)
 
 <template>
   <div>
-    <PageHeader title="API 密钥" description="对外访问网关使用的 Key，请求时通过 Authorization: Bearer 携带">
+    <PageHeader
+      crumb="网关 / API 密钥"
+      title="API 密钥"
+      description="对外访问网关使用的 Key，请求时通过 Authorization: Bearer 携带"
+    >
       <template #actions>
+        <n-button quaternary circle :loading="loading" aria-label="刷新" title="刷新" @click="load">
+          <template #icon><AppIcon name="refresh" :size="16" /></template>
+        </n-button>
         <n-button secondary @click="showDoc = true">
           <template #icon><AppIcon name="doc" :size="15" /></template>
           使用文档
@@ -379,38 +355,38 @@ onMounted(load)
           <template #icon><AppIcon name="link" :size="15" /></template>
           Agent 配置
         </n-button>
-        <n-button quaternary circle :loading="loading" aria-label="刷新" title="刷新" @click="load">
-          <template #icon><AppIcon name="refresh" :size="16" /></template>
-        </n-button>
-      </template>
-    </PageHeader>
-
-    <n-card title="访问地址" class="panel">
-      <p class="panel-note">
-        复制以下 URL 作为客户端 base_url（OpenAI 兼容客户端用 <code class="mono chip">/v1</code> 后缀，Anthropic SDK 用根地址），模型名格式：<code class="mono chip">upstream-name/model-name</code>
-      </p>
-      <n-space vertical :size="8">
-        <n-input-group v-for="ep in endpoints" :key="ep.url">
-          <n-input-group-label class="addr-label">{{ ep.label }}</n-input-group-label>
-          <n-input :value="ep.url" readonly class="mono" />
-          <n-button secondary @click="copyText(ep.url, $event)">
-            <template #icon><AppIcon name="copy" :size="14" /></template>
-            复制
-          </n-button>
-        </n-input-group>
-      </n-space>
-    </n-card>
-
-    <n-card title="密钥列表" class="panel">
-      <template #header-extra>
-        <n-button type="primary" size="small" @click="openCreate">
+        <n-button type="primary" @click="openCreate">
           <template #icon><AppIcon name="plus" :size="14" /></template>
           新增密钥
         </n-button>
       </template>
-      <!-- 内联错误态：吐司之外，表格上方再给一处可读的错误 -->
+    </PageHeader>
+
+    <n-card class="panel addr-card">
+      <div class="addr-head">
+        <span class="addr-title">访问地址</span>
+        <span class="muted">模型名可填 <code class="mono chip">upstream-name/model-name</code> 或模型别名</span>
+      </div>
+      <div class="addr-grid">
+        <div v-for="ep in endpoints" :key="ep.url" class="addr-item">
+          <div class="addr-label">{{ ep.label }}</div>
+          <div class="addr-row">
+            <n-input :value="ep.url" readonly class="mono" />
+            <n-button secondary @click="copyText(ep.url, $event)">
+              <template #icon><AppIcon name="copy" :size="14" /></template>
+              复制
+            </n-button>
+          </div>
+        </div>
+      </div>
+    </n-card>
+
+
+    <n-card title="密钥列表" class="panel">
+      <template #header-extra>
+        <span class="muted">共 {{ keys.length }} 把 · {{ keys.filter((k) => k.enabled).length }} 把启用</span>
+      </template>
       <div v-if="loadError" class="load-error">{{ loadError }}</div>
-      <!-- tableBox 量出表格可用宽度，驱动各列自适应（见 useTableFit） -->
       <div ref="tableBox">
         <n-data-table
           :bordered="false"
@@ -426,6 +402,7 @@ onMounted(load)
         </n-data-table>
       </div>
     </n-card>
+
 
     <n-modal :show="showCreateModal" @update:show="(s: boolean) => { showCreateModal = s }">
       <n-card
@@ -561,18 +538,48 @@ onMounted(load)
 </template>
 
 <style scoped>
-.panel-note {
-  margin: 0 0 var(--s3);
-  color: var(--text-3);
-  font-size: var(--t-base);
-  line-height: 1.7;
+.addr-card :deep(.n-card__content) {
+  padding-top: 12px;
+}
+.addr-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 12px;
+}
+.addr-title {
+  font-size: var(--t-md);
+  font-weight: 600;
+  color: var(--text-1);
+}
+.addr-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 20px;
+}
+.addr-item {
+  min-width: 0;
 }
 .addr-label {
-  width: 150px;
-  text-align: center;
-  font-family: var(--mono);
   font-size: var(--t-sm);
-  color: var(--text-2);
+  color: var(--text-3);
+  margin-bottom: 6px;
+  font-family: var(--mono);
+}
+.addr-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.addr-row .n-input {
+  flex: 1;
+  min-width: 0;
+}
+@media (max-width: 860px) {
+  .addr-grid {
+    grid-template-columns: 1fr;
+  }
 }
 .export-hint {
   margin: var(--s3) 0 0;

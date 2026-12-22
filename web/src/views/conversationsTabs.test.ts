@@ -89,6 +89,72 @@ describe('对话记录页', () => {
     expect(messagesOf("error")).toHaveLength(0)
   })
 
+  it('会话抽屉把纯 tool_result 消息标为工具返回且所有消息带 msg-box', async () => {
+    api.restore()
+    api = createApiMock()
+      .on('GET', '/conversations', { data: { data: [CONV], total: 1 } })
+      .on('GET', '/conv-sessions', { data: { data: [SESSION], total: 1 } })
+      .on('GET', '/conv-sessions/7', { data: {
+        data: { ...SESSION, messages: JSON.stringify([
+          { Role: 'user', Content: [{ Type: 'text', Text: 'hi' }] },
+          { Role: 'user', Content: [{ Type: 'tool_result', ToolResult: { ToolUseID: 'call_1', Content: 'sunny', IsError: false } }] },
+          { Role: 'assistant', Content: [{ Type: 'text', Text: 'hello' }] },
+        ]) },
+      } })
+      .install()
+    wrapper = mountPage(Conversations as any)
+    await flush()
+    clickTab('按会话')
+    await flush()
+
+    const viewBtn = Array.from(document.querySelectorAll('button'))
+      .find((el) => (el.textContent ?? '').trim() === '查看') as HTMLElement | undefined
+    viewBtn!.click()
+    await flush()
+
+    expect(api.callsTo('GET', '/conv-sessions/7')).toHaveLength(1)
+    const roles = Array.from(document.querySelectorAll('.msg-role')).map((el) => (el.textContent ?? '').trim())
+    expect(roles.some((t) => t.includes('工具返回') && t.includes('tool_result'))).toBe(true)
+    expect(roles).toContain('用户')
+    const msgs = Array.from(document.querySelectorAll('.msg'))
+    expect(msgs).toHaveLength(3)
+    msgs.forEach((el) => expect(el.classList.contains('msg-box')).toBe(true))
+    expect(document.querySelectorAll('.msg.tool-only')).toHaveLength(1)
+  })
+
+  it('按请求抽屉的消息与回复都带 msg-box 且 tool_result 标为工具返回', async () => {
+    api.restore()
+    api = createApiMock()
+      .on('GET', '/conversations', { data: { data: [CONV], total: 1 } })
+      .on('GET', '/conversations/1', { data: { data: {
+        ...CONV,
+        request_ir: JSON.stringify({
+          Model: 'm',
+          Messages: [
+            { Role: 'user', Content: [{ Type: 'text', Text: 'question' }] },
+            { Role: 'user', Content: [{ Type: 'tool_result', ToolResult: { ToolUseID: 'call_1', Content: 'sunny', IsError: false } }] },
+          ],
+        }),
+        response_ir: JSON.stringify({
+          ID: 'r1', Model: 'm', StopReason: 'stop',
+          Content: [{ Type: 'text', Text: 'answer' }],
+        }),
+      } } })
+      .install()
+    wrapper = mountPage(Conversations as any)
+    await flush()
+    const viewBtn = Array.from(document.querySelectorAll('button'))
+      .find((el) => (el.textContent ?? '').trim() === '查看') as HTMLElement | undefined
+    viewBtn!.click()
+    await flush()
+
+    expect(api.callsTo('GET', '/conversations/1')).toHaveLength(1)
+    const msgs = Array.from(document.querySelectorAll('.msg'))
+    expect(msgs).toHaveLength(3)
+    msgs.forEach((el) => expect(el.classList.contains('msg-box')).toBe(true))
+    expect(document.body.textContent).toContain('工具返回')
+  })
+
   it('SQLite 归档关闭时显示未启用提示', async () => {
     // mock 按注册顺序消费回复（beforeEach 已登记默认列表），要让首屏就拿到
     // 「归档关闭」的响应得重装一份只含该路由的 mock

@@ -4,7 +4,7 @@ import { useMessage, NButton } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
 import { fetchConversations, fetchConversation, type ConversationListItem, type ConversationDetail,
   fetchConvSessions, fetchConvSession, type ConvSessionListItem, type ConvSessionDetail } from '@/api/conversations'
-import { formatCompact, formatInt, formatTime } from '@/utils/format'
+import { formatInt, formatTime } from '@/utils/format'
 import { parseIR, type IRContentBlock, type IRRequest, type IRResponse } from '@/utils/ir'
 import { errText } from '@/utils/errText'
 import AppIcon from '@/components/AppIcon.vue'
@@ -39,7 +39,7 @@ async function load() {
 
 /** 等宽文本：模型名 / 标识 / 数字，统一 --t-sm 字号 */
 function monoCell(text: string) {
-  return h('span', { class: 'mono', style: 'font-size: var(--t-sm)' }, text)
+  return h('span', { class: 'mono', style: 'font-size: var(--t-sm); white-space: nowrap' }, text)
 }
 
 /** 状态：.status + .status-dot（成功 / 失败） */
@@ -56,24 +56,21 @@ function harnessCell(name?: string) {
 }
 
 const columns: DataTableColumns<ConversationListItem> = [
-  { title: '时间', key: 'created_at', width: 165, render: (row) => monoCell(formatTime(row.created_at)) },
-  // 模型列给最小宽度吸收剩余空间，长模型名用 ellipsis + tooltip 消化
-  { title: '模型', key: 'model', minWidth: 180, ellipsis: { tooltip: true }, render: (row) => monoCell(row.model) },
-  { title: '上游', key: 'upstream_name', width: 130, ellipsis: { tooltip: true } },
-  { title: 'Harness', key: 'harness', width: 110, render: (row) => harnessCell(row.harness) },
-  { title: '格式', key: 'format', width: 165, render: (row) => monoCell(`${row.in_format} → ${row.up_format}`) },
-  {
-    title: 'Tokens',
-    key: 'total_tokens',
-    width: 90,
-    render: (row) => h('span', { class: 'mono', style: 'font-size: var(--t-sm); font-weight: 600' }, formatCompact(row.total_tokens)),
-  },
-  { title: '流式', key: 'stream', width: 76, render: (row) => monoCell(row.stream ? '流式' : '非流式') },
-  { title: '状态', key: 'status', width: 90, render: (row) => statusCell(row.status === 'ok') },
+  { title: '时间', key: 'created_at', width: 162, render: (row) => monoCell(formatTime(row.created_at)) },
+  { title: '模型', key: 'model', minWidth: 168, ellipsis: { tooltip: true }, render: (row) => h('span', { class: 'mono num-nw', style: 'font-size: var(--t-sm); font-weight: 600; color: var(--text-1)' }, row.model) },
+  { title: '上游', key: 'upstream_name', width: 128, ellipsis: { tooltip: true }, render: (row) => h('span', { class: 'num-nw', style: 'font-size: var(--t-sm)' }, row.upstream_name) },
+  { title: 'Harness', key: 'harness', width: 112, render: (row) => harnessCell(row.harness) },
+  { title: '格式', key: 'format', width: 170, render: (row) => h('span', { class: 'mono num-nw', style: 'font-size: 11.5px; color: var(--text-3)' }, row.in_format + ' → ' + row.up_format) },
+  { title: 'Tokens', key: 'total_tokens', width: 104, align: 'right', render: (row) => h('span', { class: 'mono num-nw', style: 'font-size: var(--t-sm); font-weight: 600; color: var(--text-1)', title: '输入 ' + formatInt(row.prompt_tokens) + ' · 输出 ' + formatInt(row.completion_tokens) + ' · 缓存读 ' + formatInt(row.cache_read_tokens) }, formatInt(row.total_tokens)) },
+  { title: '状态', key: 'status', width: 128, render: (row) => h('div', { style: 'display:flex;align-items:center;gap:6px;white-space:nowrap' }, [
+    statusCell(row.status === 'ok'),
+    h('span', { style: 'font-size: 11px; color: var(--text-4)' }, row.stream ? '流式' : '非流式'),
+  ]) },
   {
     title: '操作',
     key: 'actions',
-    width: 70,
+    width: 78,
+    align: 'right',
     render: (row) => h(NButton, { text: true, type: 'primary', size: 'small', onClick: () => openDetail(row) }, { default: () => '查看' }),
   },
 ]
@@ -146,25 +143,15 @@ function refresh() {
 }
 
 const sessColumns: DataTableColumns<ConvSessionListItem> = [
-  { title: '会话 ID', key: 'session_id', minWidth: 180, ellipsis: { tooltip: true }, render: (row) => monoCell(row.session_id) },
-  { title: 'Harness', key: 'harness', width: 110, render: (row) => harnessCell(row.harness) },
-  { title: '模型', key: 'model', minWidth: 180, ellipsis: { tooltip: true }, render: (row) => monoCell(row.model) },
-  { title: '轮数', key: 'turn_count', width: 70, render: (row) => monoCell(String(row.turn_count)) },
-  {
-    title: 'Tokens',
-    key: 'total_tokens',
-    width: 90,
-    render: (row) => h('span', { class: 'mono', style: 'font-size: var(--t-sm); font-weight: 600' }, formatCompact(row.total_tokens)),
-  },
-  { title: '状态', key: 'status', width: 90, render: (row) => statusCell(row.status === 'ok') },
-  { title: '首轮时间', key: 'created_at', width: 165, render: (row) => monoCell(formatTime(row.created_at)) },
-  { title: '最后活跃', key: 'last_active_at', width: 165, render: (row) => monoCell(formatTime(row.last_active_at)) },
-  {
-    title: '操作',
-    key: 'actions',
-    width: 70,
-    render: (row) => h(NButton, { text: true, type: 'primary', size: 'small', onClick: () => openSession(row) }, { default: () => '查看' }),
-  },
+  { title: '会话 ID', key: 'session_id', minWidth: 164, ellipsis: { tooltip: true }, render: (row) => monoCell(row.session_id) },
+  { title: 'Harness', key: 'harness', width: 104, render: (row) => harnessCell(row.harness) },
+  { title: '模型', key: 'model', minWidth: 150, ellipsis: { tooltip: true }, render: (row) => h('span', { class: 'mono num-nw', style: 'font-size: var(--t-sm)' }, row.model) },
+  { title: '轮数', key: 'turn_count', width: 64, align: 'right', render: (row) => h('span', { class: 'mono num-nw' }, String(row.turn_count)) },
+  { title: 'Tokens', key: 'total_tokens', width: 104, align: 'right', render: (row) => h('span', { class: 'mono num-nw', style: 'font-weight: 600; color: var(--text-1)' }, formatInt(row.total_tokens)) },
+  { title: '状态', key: 'status', width: 92, render: (row) => statusCell(row.status === 'ok') },
+  { title: '首轮时间', key: 'created_at', width: 158, render: (row) => monoCell(formatTime(row.created_at)) },
+  { title: '最后活跃', key: 'last_active_at', width: 158, render: (row) => monoCell(formatTime(row.last_active_at)) },
+  { title: '操作', key: 'actions', width: 72, align: 'right', render: (row) => h(NButton, { text: true, type: 'primary', size: 'small', onClick: () => openSession(row) }, { default: () => '查看' }) },
 ]
 
 /* ---- 会话详情抽屉 ---- */
@@ -173,6 +160,14 @@ const sessDetail = ref<ConvSessionDetail | null>(null)
 const sessDetailError = ref('')
 
 interface SessionMessage { Role: string; Content?: IRContentBlock[] }
+function isToolOnly(m: SessionMessage): boolean {
+  return !!m.Content && m.Content.length > 0 && m.Content.every((b) => b.Type === 'tool_result')
+}
+function msgRoleLabel(m: SessionMessage): string {
+  if (m.Role === 'assistant') return '助手'
+  if (isToolOnly(m)) return '工具返回'
+  return m.Role === 'user' ? '用户' : m.Role
+}
 const sessMessages = computed<SessionMessage[]>(() => {
   if (!sessDetail.value?.messages) return []
   try {
@@ -216,7 +211,7 @@ onUnmounted(() => window.removeEventListener('resize', onResize))
 
 <template>
   <div>
-    <PageHeader title="对话记录" description="查看归档的完整请求与响应内容">
+    <PageHeader crumb="观测 / 对话记录" title="对话记录" description="查看归档的完整请求与响应内容">
       <template #actions>
         <n-button quaternary circle :loading="loading" aria-label="刷新" title="刷新" @click="refresh">
           <template #icon><AppIcon name="refresh" :size="16" /></template>
@@ -239,7 +234,7 @@ onUnmounted(() => window.removeEventListener('resize', onResize))
             :columns="columns"
             :data="rows"
             :loading="loading"
-            :scroll-x="1076"
+            :scroll-x="1090"
             remote
             :pagination="{ page: page, pageSize, itemCount: total, onChange: (p: number) => { page = p; load() } }"
           >
@@ -259,7 +254,7 @@ onUnmounted(() => window.removeEventListener('resize', onResize))
             :columns="sessColumns"
             :data="sessRows"
             :loading="sessLoading"
-            :scroll-x="1120"
+            :scroll-x="1110"
             remote
             :pagination="{ page: sessPage, pageSize, itemCount: sessTotal, onChange: (p: number) => { sessPage = p; loadSessions() } }"
           >
@@ -319,11 +314,11 @@ onUnmounted(() => window.removeEventListener('resize', onResize))
             </n-collapse>
 
             <div v-if="reqIR" class="msg-list">
-              <div v-for="(m, i) in messages" :key="i" class="msg" :class="m.Role">
-                <div class="msg-role">{{ m.Role === 'user' ? '用户' : '助手' }}</div>
+              <div v-for="(m, i) in messages" :key="i" class="msg msg-box" :class="[m.Role, { 'tool-only': isToolOnly(m) }]">
+                <div class="msg-role">{{ msgRoleLabel(m) }}<span v-if="isToolOnly(m)" class="tool-tag mono">tool_result</span></div>
                 <IrContent :blocks="m.Content ?? []" :role="m.Role" />
               </div>
-              <div v-if="replyBlocks.length" class="msg assistant">
+              <div v-if="replyBlocks.length" class="msg msg-box assistant">
                 <div class="msg-role reply">本次回复</div>
                 <IrContent :blocks="replyBlocks" role="assistant" />
               </div>
@@ -380,8 +375,8 @@ onUnmounted(() => window.removeEventListener('resize', onResize))
           <div v-if="sessMessages.length" class="msg-list">
             <template v-for="(m, i) in sessMessages" :key="i">
               <div v-if="m.Role === '_marker'" class="msg-marker">{{ markerText(m) }}</div>
-              <div v-else class="msg" :class="m.Role">
-                <div class="msg-role">{{ m.Role === 'user' ? '用户' : '助手' }}</div>
+              <div v-else class="msg msg-box" :class="[m.Role, { 'tool-only': isToolOnly(m) }]">
+                <div class="msg-role">{{ msgRoleLabel(m) }}<span v-if="isToolOnly(m)" class="tool-tag mono">tool_result</span></div>
                 <IrContent :blocks="m.Content ?? []" :role="m.Role === 'user' ? 'user' : 'assistant'" />
               </div>
             </template>
@@ -463,31 +458,43 @@ onUnmounted(() => window.removeEventListener('resize', onResize))
   gap: var(--s4);
   margin-top: var(--s4);
 }
-/* 角色左边框：助手=accent，用户=border-strong，系统/工具=text-4 */
-.msg {
-  border-left: 2px solid var(--border-strong);
-  padding: var(--s1) 0 var(--s1) var(--s3);
+.msg-box {
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--border-strong);
+  border-radius: var(--r-md);
+  padding: var(--s2) var(--s3);
+  background: var(--bg);
   min-width: 0;
 }
-.msg.assistant {
+.msg-box.user {
+  background: var(--bg-subtle);
+}
+.msg-box.assistant {
   border-left-color: var(--accent);
 }
-.msg.system,
-.msg.tool {
+.msg-box.tool-only {
   border-left-color: var(--text-4);
+  background: var(--bg-subtle);
 }
 .msg-role {
-  font-size: var(--t-sm);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--t-xs);
   font-weight: 600;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.03em;
   color: var(--text-3);
-  margin-bottom: var(--s1);
+  margin-bottom: var(--s2);
+  padding-bottom: 6px;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
 }
 .msg.assistant .msg-role {
   color: var(--accent-text);
 }
-.msg-role.reply {
-  color: var(--accent-text);
+.tool-tag {
+  margin-left: auto;
+  font-weight: 400;
+  color: var(--text-4);
 }
 .msg-marker {
   margin: var(--s1) 0;

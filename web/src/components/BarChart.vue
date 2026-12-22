@@ -20,9 +20,11 @@ const props = withDefaults(
     line?: { name: string; color: string; values: (number | null)[] }
     lineMin?: number
     lineMax?: number
+    /** 显式指定右轴线量程 [min, max]（传了就用它，跳过默认 lineMin/lineMax） */
+    lineDomain?: [number, number] | null
     formatLine?: (n: number) => string
   }>(),
-  { mode: 'stacked', height: 260, lineMin: 0, lineMax: 100 },
+  { mode: 'stacked', height: 260, lineMin: 0, lineMax: 100, lineDomain: null },
 )
 
 const fmt = (n: number) => (props.formatValue ? props.formatValue(n) : String(n))
@@ -43,7 +45,7 @@ onMounted(() => {
 onBeforeUnmount(() => ro?.disconnect())
 
 const padL = 46
-const padR = computed(() => (props.line ? 46 : 12))
+const padR = computed(() => (props.line ? 48 : 12))
 const padT = 14
 const padB = 26
 
@@ -92,6 +94,11 @@ const barX = (i: number, si: number) =>
 const labelEvery = computed(() => Math.max(1, Math.ceil(props.labels.length / Math.max(1, Math.floor(plotW.value / 52)))))
 
 // 顶部圆角矩形（最后 1px 用直角，避免细柱形变）
+function barPath(x: number, yTop: number, w: number, h: number, roundedTop: boolean): string {
+  if (!roundedTop) return `M${x} ${yTop}h${w}v${h}h${-w}z`
+  return topRoundRect(x, yTop, w, h)
+}
+
 function topRoundRect(x: number, yTop: number, w: number, h: number): string {
   const r = Math.min(3, w / 2)
   if (h <= 1) return `M${x} ${yTop}h${w}v${h}h${-w}z`
@@ -109,8 +116,9 @@ interface BarRect {
   h: number
   color: string
 }
-const rects = computed<BarRect[]>(() => {
-  const out: BarRect[] = []
+interface BarRectWithTop extends BarRect { isTop: boolean }
+const rects = computed<BarRectWithTop[]>(() => {
+  const out: BarRectWithTop[] = []
   for (let i = 0; i < props.labels.length; i++) {
     let base = 0
     props.series.forEach((s, si) => {
@@ -118,21 +126,24 @@ const rects = computed<BarRect[]>(() => {
       if (v <= 0) return
       const h = Math.max(1.5, (v / yMax.value) * plotH.value)
       const yTop = props.mode === 'stacked' ? y(base + v) : y(v)
-      out.push({ key: `${si}:${i}`, i, si, x: barX(i, si), y: yTop, w: barW.value, h, color: s.color })
+      const isTop = props.mode !== 'stacked' || !props.series.slice(si + 1).some((later) => (later.values[i] ?? 0) > 0)
+      out.push({ key: `${si}:${i}`, i, si, x: barX(i, si), y: yTop, w: barW.value, h, color: s.color, isTop })
       base += v
     })
   }
   return out
 })
 
+const effLineMin = computed(() => (props.lineDomain ? props.lineDomain[0] : props.lineMin))
+const effLineMax = computed(() => (props.lineDomain ? props.lineDomain[1] : props.lineMax))
 const linePts = computed(() => {
   if (!props.line) return []
-  const span = props.lineMax - props.lineMin || 1
+  const span = effLineMax.value - effLineMin.value || 1
   return props.line.values
     .map((v, i) => {
       if (v == null) return null
       const cx = padL + slotW.value * i + slotW.value / 2
-      const cy = padT + plotH.value - ((v - props.lineMin) / span) * plotH.value
+      const cy = padT + plotH.value - ((v - effLineMin.value) / span) * plotH.value
       return { x: cx, y: cy, i }
     })
     .filter((p): p is { x: number; y: number; i: number } => p !== null)
@@ -142,11 +153,18 @@ const linePath = computed(() =>
 )
 const lineTicks = computed(() => {
   if (!props.line) return []
-  const mid = props.lineMin + (props.lineMax - props.lineMin) / 2
+  // 显式量程只画上下两个刻度，避免中点四舍五入出奇怪数字
+  if (props.lineDomain) {
+    return [
+      { v: effLineMin.value, y: padT + plotH.value },
+      { v: effLineMax.value, y: padT },
+    ]
+  }
+  const mid = effLineMin.value + (effLineMax.value - effLineMin.value) / 2
   return [
-    { v: props.lineMin, y: padT + plotH.value },
+    { v: effLineMin.value, y: padT + plotH.value },
     { v: mid, y: padT + plotH.value / 2 },
-    { v: props.lineMax, y: padT },
+    { v: effLineMax.value, y: padT },
   ]
 })
 
@@ -204,7 +222,7 @@ const hasTotalRow = computed(() => props.series.length > 1 && props.mode === 'st
       <path
         v-for="r in rects"
         :key="r.key"
-        :d="topRoundRect(r.x, r.y, r.w, r.h)"
+        :d="barPath(r.x, r.y, r.w, r.h, r.isTop)"
         :style="{ fill: r.color }"
         :fill-opacity="hover && hover.i !== r.i ? 0.35 : mode === 'grouped' && r.si > 0 ? 0.85 : 1"
       />
@@ -226,7 +244,7 @@ const hasTotalRow = computed(() => props.series.length > 1 && props.mode === 'st
           :r="hover && hover.i === p.i ? 4 : 2.5"
           :style="{ fill: line.color }"
         />
-        <text v-for="t in lineTicks" :key="'l' + t.v" :x="width - padR + 8" :y="t.y + 3.5" class="tick">
+        <text v-for="t in lineTicks" :key="'l' + t.v" :x="width - padR + 6" :y="t.y + 3.5" text-anchor="start" class="tick">
           {{ formatLine ? formatLine(t.v) : t.v }}
         </text>
       </template>
@@ -283,49 +301,5 @@ const hasTotalRow = computed(() => props.series.length > 1 && props.mode === 'st
 }
 path {
   transition: fill-opacity 0.15s ease;
-}
-.chart-tip {
-  position: absolute;
-  pointer-events: none;
-  min-width: 132px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--border-strong);
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow-pop);
-  z-index: 5;
-}
-.tip-title {
-  font-size: 11.5px;
-  font-weight: 600;
-  color: var(--text-2);
-  margin-bottom: 5px;
-}
-.tip-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  line-height: 1.7;
-}
-.tip-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 2px;
-  flex: none;
-}
-.tip-name {
-  color: var(--text-3);
-  flex: 1;
-}
-.tip-val {
-  color: var(--text);
-  font-weight: 600;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-}
-.tip-total {
-  margin-top: 3px;
-  padding-top: 4px;
-  border-top: 1px solid var(--border);
 }
 </style>

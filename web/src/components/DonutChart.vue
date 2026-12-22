@@ -113,7 +113,7 @@ function pct(i: number): string {
       <text :x="cx" :y="cx - 4" text-anchor="middle" class="center-value">{{ centerText }}</text>
       <text :x="cx" :y="cx + 15" text-anchor="middle" class="center-label">{{ centerLabel ?? '总计' }}</text>
     </svg>
-    <div v-if="hover" class="donut-tip" :style="tipStyle">
+    <div v-if="hover" class="donut-tip chart-tip" :style="tipStyle">
       <span class="tip-dot" :style="{ background: slices[hover.i].color }"></span>
       <span class="tip-name">{{ slices[hover.i].name }}</span>
       <span class="tip-val">{{ fmt(slices[hover.i].value) }} · {{ pct(hover.i) }}</span>
@@ -159,19 +159,5 @@ function pct(i: number): string {
   font-size: 11.5px;
   white-space: nowrap;
   z-index: 5;
-}
-.tip-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 2px;
-  flex: none;
-}
-.tip-name {
-  color: var(--text-3);
-}
-.tip-val {
-  color: var(--text);
-  font-weight: 600;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 </style>

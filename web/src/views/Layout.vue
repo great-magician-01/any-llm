@@ -58,13 +58,14 @@ watch(
   background: var(--bg);
 }
 .sider {
-  width: 232px;
+  width: 228px;
   flex: none;
+  background: var(--bg-sider);
   border-right: 1px solid var(--border);
   transition: width var(--dur) var(--ease);
 }
 .app.collapsed .sider {
-  width: 64px;
+  width: 68px;
 }
 .main {
   flex: 1;
@@ -74,9 +75,9 @@ watch(
 /* 宽屏时放大内容上限让表格各列完整显示；窄屏自然收缩，由表格自身的
    scroll-x 提供横向滚动（见 Upstreams/Usage 等页） */
 .page {
-  max-width: 1400px;
+  max-width: 1560px;
   margin: 0 auto;
-  padding: 28px 32px 64px;
+  padding: 26px 30px 56px;
 }
 .mobile-bar {
   display: none;

@@ -6,7 +6,7 @@ import { colorFamily, rgba, themeById, type ThemeId } from '@/utils/themes'
  *
  * 颜色全部来自主题注册表（utils/themes.ts）——基础色 → 色族 / 表面 / 文字，
  * 这里只负责把注册表的值摊到 naive 的 common 与各组件上，不再自带第二套色值。
- * 密度与圆角是新视觉语言的固定尺度（13px 正文、8px 控件圆角、32px 控件高度）。
+ * 密度与圆角是新视觉语言的固定尺度（13px 正文、8px 控件圆角、12px 面板圆角、32px 控件高度）。
  */
 
 type Common = NonNullable<GlobalThemeOverrides['common']>
@@ -46,7 +46,7 @@ function buildCommon(theme: ThemeId): Common {
     fontSizeSmall: '12px',
     fontFamily:
       "Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC', 'Hiragino Sans GB', 'Microsoft YaHei', sans-serif",
-    fontFamilyMono: "'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    fontFamilyMono: "'JetBrains Mono', 'Cascadia Code', 'Cascadia Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
 
     bodyColor: c.bg,
     cardColor: c.elevated,
@@ -79,12 +79,12 @@ export function themeOverrides(theme: ThemeId = 'dark'): GlobalThemeOverrides {
     Card: {
       color: c.elevated,
       borderColor: c.border,
-      borderRadius: '10px',
+      borderRadius: '12px',
       titleFontWeight: '600',
-      titleFontSizeMedium: '13px',
+      titleFontSizeMedium: '14px',
       titleFontSizeSmall: '13px',
-      paddingMedium: '14px 16px',
-      paddingSmall: '10px 12px',
+      paddingMedium: '14px 18px',
+      paddingSmall: '10px 14px',
     },
     DataTable: {
       borderColor: c.border,
@@ -100,11 +100,11 @@ export function themeOverrides(theme: ThemeId = 'dark'): GlobalThemeOverrides {
     },
     Button: {
       borderRadiusMedium: '8px',
-      borderRadiusSmall: '6px',
+      borderRadiusSmall: '7px',
       heightMedium: '32px',
       heightSmall: '28px',
       paddingMedium: '0 12px',
-      paddingSmall: '0 8px',
+      paddingSmall: '0 10px',
       fontSizeMedium: '13px',
       fontSizeSmall: '12px',
       fontWeight: '500',
@@ -154,8 +154,8 @@ export function themeOverrides(theme: ThemeId = 'dark'): GlobalThemeOverrides {
       color: c.elevated,
     },
     Tag: {
-      borderRadius: '5px',
-      heightSmall: '20px',
+      borderRadius: '6px',
+      heightSmall: '21px',
       fontSizeSmall: '11px',
       color: 'transparent',
       textColor: c.text2,
@@ -172,14 +172,14 @@ export function themeOverrides(theme: ThemeId = 'dark'): GlobalThemeOverrides {
       fontSize: '11px',
     },
     Radio: {
-      buttonBorderRadius: '6px',
+      buttonBorderRadius: '7px',
       buttonColor: 'transparent',
       buttonColorActive: c.elevated,
       buttonTextColor: c.text3,
-      buttonTextColorActive: c.text1,
+      buttonTextColorActive: c.accentText,
       buttonTextColorHover: c.text1,
       buttonBorderColor: c.border,
-      buttonBorderColorActive: c.border,
+      buttonBorderColorActive: rgba(t.rgb, 0.36),
       buttonBorderColorHover: c.borderStrong,
     },
     Switch: {

@@ -34,7 +34,7 @@ import type { BalanceSnapshot } from '@/api/balances'
 import { CTX_PRESETS } from '@/composables/useUpstreamColumns'
 import { balanceView, balanceTooltip, formatFetchedAt, type QuotaWindowView } from '@/utils/balance'
 import { quotaPercentFromString, quotaStatusFromString } from '@/utils/quota'
-import { expiryLabel } from '@/utils/upstreamStatus'
+import { expiryLabel, isExpired } from '@/utils/upstreamStatus'
 import { tagLabel, tagTone } from '@/utils/upstreamTag'
 import { formatInt } from '@/utils/format'
 import AppIcon from './AppIcon.vue'
@@ -90,6 +90,7 @@ function quotaTone(w: QuotaWindowView): '' | 'warn' | 'err' {
 
 /* ---------- 指标 ---------- */
 const expiry = computed(() => expiryLabel(props.upstream))
+const expiredNow = computed(() => isExpired(props.upstream))
 /** 有效期内只显示到分钟（秒在卡片里是噪音），完整时间挂在 title 上。 */
 const expiryText = computed(() => (expiry.value.tone === 'ok' ? expiry.value.text.slice(0, 16) : expiry.value.text))
 function limitText(n: number): string {
@@ -134,12 +135,13 @@ function fmtK(n: number): string {
 </script>
 
 <template>
-  <article class="up-card" :class="{ open: expanded, off: !upstream.enabled }">
+  <article class="up-card" :class="{ open: expanded, off: !upstream.enabled, expired: expiredNow }">
     <header class="up-head">
       <div class="up-title">
         <div class="up-name-row">
           <n-tag :type="tagTone(upstream.tag)" size="small" :bordered="false">{{ tagLabel(upstream.tag) }}</n-tag>
           <span class="up-name" :title="upstream.name">{{ upstream.name }}</span>
+          <n-tag v-if="expiredNow" type="error" size="small" :bordered="false" class="exp-tag">已过期</n-tag>
         </div>
         <div v-if="upstream.remark" class="up-remark" :title="upstream.remark">{{ upstream.remark }}</div>
       </div>
@@ -147,7 +149,7 @@ function fmtK(n: number): string {
         <n-switch
           :value="upstream.enabled"
           size="small"
-          :title="upstream.enabled ? '已启用' : '已禁用'"
+          :title="expiredNow ? '开关开启但已过期，网关会跳过' : upstream.enabled ? '已启用' : '已禁用'"
           :aria-label="'启用 ' + upstream.name"
           @update:value="emit('toggle', $event)"
         />
@@ -235,7 +237,7 @@ function fmtK(n: number): string {
       <!-- 模型数取列表接口的 model_count（展开后才加载明细，不能拿明细长度当计数） -->
       <n-button size="small" quaternary :aria-expanded="expanded" @click="emit('toggle-models')">
         <template #icon><AppIcon :name="expanded ? 'up' : 'down'" :size="14" /></template>
-        模型 <span class="num">{{ upstream.model_count ?? 0 }}</span>
+        模型 <span class="num model-num">{{ upstream.model_count ?? 0 }}</span>
       </n-button>
     </footer>
 
@@ -244,8 +246,11 @@ function fmtK(n: number): string {
         <n-input v-model:value="newName" size="small" placeholder="模型名，如 gpt-4o" aria-label="模型名" @keyup="onNameKeyup" />
         <n-button type="primary" size="small" @click="addModel">添加</n-button>
       </div>
-      <div class="mf">
-        <n-input-number v-model:value="newContextLength" size="small" :min="0" :step="1000" placeholder="上下文长度" />
+      <div class="mf mf-params">
+        <label class="mf-field">
+          <span class="mf-label">上下文长度</span>
+          <n-input-number v-model:value="newContextLength" size="small" :min="0" :step="1000" placeholder="上下文长度" />
+        </label>
         <span class="presets">
           <n-button
             v-for="p in CTX_PRESETS"
@@ -257,8 +262,11 @@ function fmtK(n: number): string {
           >{{ p.label }}</n-button>
         </span>
       </div>
-      <div class="mf">
-        <n-input-number v-model:value="newMaxOutput" size="small" :min="0" :step="1000" placeholder="最大输出长度" />
+      <div class="mf mf-params">
+        <label class="mf-field">
+          <span class="mf-label">最大输出</span>
+          <n-input-number v-model:value="newMaxOutput" size="small" :min="0" :step="1000" placeholder="最大输出长度" />
+        </label>
         <span class="mm"><n-switch v-model:value="newMultimodal" size="small" />多模态</span>
         <n-button size="small" secondary :loading="fetching" :disabled="fetchDisabled" @click="emit('fetch-models')">拉取模型</n-button>
       </div>
@@ -276,7 +284,7 @@ function fmtK(n: number): string {
           <span class="mtag-name">{{ m.model_name }}</span>
           <span v-if="m.manual" class="mtag-x">手动</span>
           <span v-if="m.multimodal" class="mtag-x">多模态</span>
-          <span class="mtag-x mono">{{ fmtK(m.context_length) }} / {{ fmtK(m.max_output_length) }}</span>
+          <span class="mtag-x mono mtag-size">{{ fmtK(m.context_length) }} / {{ fmtK(m.max_output_length) }}</span>
         </n-tag>
       </div>
       <EmptyState v-else title="暂无模型" hint="可手动添加模型名，或点击「拉取模型」从上游获取" />
@@ -300,6 +308,12 @@ function fmtK(n: number): string {
 .up-card:hover,
 .up-card.open {
   border-color: var(--border-strong);
+}
+.up-card.expired {
+  border-color: color-mix(in srgb, var(--err) 42%, transparent);
+}
+.exp-tag {
+  flex: none;
 }
 
 /* 头部：标记 + 名称 / 备注 / 开关 + 更多 */
@@ -352,8 +366,7 @@ function fmtK(n: number): string {
   padding: 0 16px;
 }
 .up-sec {
-  padding: 12px 0;
-  border-top: 1px solid var(--border);
+  padding: 6px 0 10px;
 }
 .up-label {
   font-size: var(--t-sm);
@@ -386,7 +399,16 @@ function fmtK(n: number): string {
 
 /* 余额 / 额度：金额与三格额度条占同一高度，同排卡片的分隔线才能对齐 */
 .up-bal {
+  margin: 2px 0 4px;
+  padding: 10px 12px !important;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: var(--bg-subtle);
   cursor: pointer;
+  transition: border-color var(--dur) var(--ease);
+}
+.up-bal:hover {
+  border-color: var(--border-strong);
 }
 .up-bal:focus-visible {
   outline: none;
@@ -506,6 +528,11 @@ function fmtK(n: number): string {
 }
 
 /* 模型面板（展开态）：次级表面，与卡片主体分层 */
+.model-num {
+  margin-left: 4px;
+  font-size: var(--t-xs);
+  color: var(--text-3);
+}
 .up-models {
   padding: 12px 16px 14px;
   border-top: 1px solid var(--border);
@@ -540,12 +567,26 @@ function fmtK(n: number): string {
 }
 .mtags {
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 6px;
   margin-top: 12px;
+  max-height: 248px;
+  overflow-y: auto;
 }
 .mtag {
-  cursor: pointer;
+  width: 100%;
+  justify-content: flex-start;
+}
+.mf-label {
+  display: block;
+  margin-bottom: 4px;
+  font-size: 11px;
+  color: var(--text-4);
+}
+.mf-field {
+  display: block;
+  flex: 1 1 auto;
+  min-width: 0;
 }
 .mtag-name {
   overflow: hidden;
@@ -554,9 +595,12 @@ function fmtK(n: number): string {
 }
 .mtag-x {
   flex: none;
-  margin-left: 6px;
+  margin-left: 8px;
   font-size: var(--t-xs);
   color: var(--text-3);
+}
+.mtag-x:last-of-type {
+  margin-left: auto;
 }
 .up-models :deep(.empty-hint) {
   padding: 20px 8px 6px;
@@ -567,5 +611,31 @@ function fmtK(n: number): string {
   .up-metrics {
     grid-template-columns: 1fr;
   }
+}
+.up-models .mtag {
+  background: var(--bg-elevated) !important;
+  border: 1px solid var(--border) !important;
+  color: var(--text-1) !important;
+  gap: 8px;
+}
+.up-models .mtag :deep(.n-tag__content) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+}
+.up-models .mtag .mtag-name {
+  color: var(--text-1) !important;
+  margin-right: 0;
+}
+.up-models .mtag .mtag-x {
+  margin-left: 0 !important;
+  margin-right: 0 !important;
+  color: var(--text-3) !important;
+}
+.up-models .mtag .mtag-size {
+  margin-left: auto !important;
+  color: var(--text-4) !important;
 }
 </style>
