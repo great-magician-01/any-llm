@@ -475,6 +475,7 @@ body {
   line-height: 1.8;
 }
 .chart-tip .tip-name {
+  flex: 1;
   display: inline-flex;
   align-items: center;
   gap: 6px;

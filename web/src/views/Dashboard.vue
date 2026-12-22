@@ -50,7 +50,7 @@ const tokenSeries = computed(() => [
 ])
 
 const tokenSpark = computed(() => daily.value.slice(-14).map((d) => d.total_tokens))
-const monthSpark = computed(() => daily.value.slice(-14).map((d) => d.prompt_tokens || d.total_tokens))
+const monthSpark = computed(() => daily.value.slice(-14).map((d) => d.total_tokens))
 const inFlightTotal = computed(() =>
   metrics.value ? metrics.value.upstreams.reduce((sum, u) => sum + u.in_flight, 0) : 0,
 )

@@ -314,11 +314,11 @@ onUnmounted(() => window.removeEventListener('resize', onResize))
             </n-collapse>
 
             <div v-if="reqIR" class="msg-list">
-              <div v-for="(m, i) in messages" :key="i" class="msg" :class="m.Role">
+              <div v-for="(m, i) in messages" :key="i" class="msg msg-box" :class="[m.Role, { 'tool-only': isToolOnly(m) }]">
                 <div class="msg-role">{{ msgRoleLabel(m) }}<span v-if="isToolOnly(m)" class="tool-tag mono">tool_result</span></div>
                 <IrContent :blocks="m.Content ?? []" :role="m.Role" />
               </div>
-              <div v-if="replyBlocks.length" class="msg assistant">
+              <div v-if="replyBlocks.length" class="msg msg-box assistant">
                 <div class="msg-role reply">本次回复</div>
                 <IrContent :blocks="replyBlocks" role="assistant" />
               </div>
@@ -376,7 +376,7 @@ onUnmounted(() => window.removeEventListener('resize', onResize))
             <template v-for="(m, i) in sessMessages" :key="i">
               <div v-if="m.Role === '_marker'" class="msg-marker">{{ markerText(m) }}</div>
               <div v-else class="msg msg-box" :class="[m.Role, { 'tool-only': isToolOnly(m) }]">
-                <div class="msg-role">{{ m.Role === 'user' ? '用户' : '助手' }}</div>
+                <div class="msg-role">{{ msgRoleLabel(m) }}<span v-if="isToolOnly(m)" class="tool-tag mono">tool_result</span></div>
                 <IrContent :blocks="m.Content ?? []" :role="m.Role === 'user' ? 'user' : 'assistant'" />
               </div>
             </template>

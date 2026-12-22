@@ -207,7 +207,8 @@ const distSlices = computed(() => {
 })
 const compSlices = computed(() => {
   const uncached = Math.max(0, totals.value.prompt - cacheTokens.value.read)
-  // 互斥口径：非缓存输入 + 缓存读取 + 输出 = 总 Token；推理是输出的子集，不重复相加
+  // 互斥口径：非缓存输入 + 输出 + 缓存读取；推理是输出的子集，不重复相加。
+  // 中心合计保持 DonutChart 默认的分片之和，保证中心数值与图例、弧长占比一致。
   return [
     { name: '输入（非缓存）', value: uncached, color: 'var(--chart-1)' },
     { name: '输出', value: totals.value.completion, color: 'var(--chart-2)' },
@@ -414,7 +415,7 @@ onMounted(loadAll)
 
       <n-card title="Token 构成" class="panel chart-card">
         <div v-if="compSlices.length" class="donut-row">
-          <DonutChart :slices="compSlices" :size="164" center-label="总 Token" :center-value="formatCompact(totals.tokens)" :format-value="formatCompact" />
+          <DonutChart :slices="compSlices" :size="164" center-label="合计" :format-value="formatCompact" />
           <div class="comp-right">
             <ul class="donut-legend">
               <li v-for="s in compSlices" :key="s.name">
