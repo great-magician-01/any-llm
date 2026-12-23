@@ -32,7 +32,7 @@ import {
 } from '@/api/upstreams'
 import type { BalanceSnapshot } from '@/api/balances'
 import { CTX_PRESETS } from '@/composables/useUpstreamColumns'
-import { balanceView, balanceTooltip, formatFetchedAt, type QuotaWindowView } from '@/utils/balance'
+import { balanceView, balanceTooltip, extraUsageMonthly, formatFetchedAt, type QuotaWindowView } from '@/utils/balance'
 import { quotaPercentFromString, quotaStatusFromString } from '@/utils/quota'
 import { expiryLabel, isExpired } from '@/utils/upstreamStatus'
 import { tagLabel, tagTone } from '@/utils/upstreamTag'
@@ -73,7 +73,7 @@ const emit = defineEmits<{
 /* ---------- 余额 / 额度 ---------- */
 const balance = computed(() => balanceView(props.balance))
 const balanceText = computed(() => (balance.value?.kind === 'balance' ? balance.value.text : null))
-const quotaWindows = computed(() => (balance.value?.kind === 'quota' ? balance.value.windows : null))
+const quota = computed(() => (balance.value?.kind === 'quota' ? balance.value : null))
 const fetchedAt = computed(() => (props.balance ? formatFetchedAt(props.balance.created_at) : ''))
 const balanceTitle = computed(() =>
   props.balance ? balanceTooltip(props.balance) : '点击查看余额/额度历史',
@@ -191,14 +191,21 @@ function fmtK(n: number): string {
         <div class="up-bal-body">
           <div v-if="!balance" class="up-none">暂无快照</div>
           <div v-else-if="balanceText" class="up-amount">{{ balanceText }}</div>
-          <div v-else-if="quotaWindows" class="up-quotas">
-            <div v-for="w in quotaWindows" :key="w.id" class="q">
+          <div v-else-if="quota" class="up-quotas">
+            <div v-for="w in quota.windows" :key="w.id" class="q">
               <div class="q-top">
                 <span class="q-label">{{ w.label }}</span>
                 <span class="q-pct" :class="w.missing ? 'none' : quotaTone(w)">{{ w.missing ? '—' : w.percent + '%' }}</span>
               </div>
               <div class="quota-bar" :class="quotaTone(w)"><i :style="{ width: quotaPercent(w) + '%' }" /></div>
               <div class="q-reset">{{ w.missing ? '本次未返回' : w.reset ? w.reset + ' 重置' : ' ' }}</div>
+            </div>
+            <div v-if="quota.extraUsage" class="q q-wallet">
+              <div class="q-top">
+                <span class="q-label">加油包</span>
+                <span class="q-pct">{{ quota.extraUsage.balance }}</span>
+              </div>
+              <div class="q-wallet-used">{{ extraUsageMonthly(quota.extraUsage) }}</div>
             </div>
           </div>
         </div>
@@ -478,6 +485,19 @@ function fmtK(n: number): string {
   width: 100%;
 }
 .q-reset {
+  margin-top: 5px;
+  font-size: var(--t-xs);
+  color: var(--text-4);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.q-wallet .q-pct {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.q-wallet-used {
   margin-top: 5px;
   font-size: var(--t-xs);
   color: var(--text-4);

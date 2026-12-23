@@ -1,13 +1,13 @@
 <script setup lang="ts">
-/** 概览页的余额/额度看板：每个上游一行，quota 厂商（kimi-coding）展示 5h/周/月窗口的
- * 已用百分比进度条，balance 厂商（DeepSeek/阶跃）展示余额。数据来自后端定期抓取的快照
- * （listLatestBalances）。 */
+/** 概览页的余额/额度看板：每个上游一行，quota 厂商（Kimi/MiniMax）展示各额度窗口的
+ * 已用百分比进度条（Kimi 新套餐为 5h/月，并附加油包余额与本月用量），balance 厂商
+ * （DeepSeek/阶跃）展示余额。数据来自后端定期抓取的快照（listLatestBalances）。 */
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import type { Upstream } from '@/api/upstreams'
 import type { BalanceSnapshot } from '@/api/balances'
 import { quotaPercentFromString, quotaStatusFromString, type QuotaStatus } from '@/utils/quota'
-import { balanceView, balanceTooltip, formatFetchedAt, type BalanceView, type QuotaWindowView } from '@/utils/balance'
+import { balanceView, balanceTooltip, extraUsageText, formatFetchedAt, type BalanceView, type QuotaWindowView } from '@/utils/balance'
 import { isExpired } from '@/utils/upstreamStatus'
 import EmptyState from './EmptyState.vue'
 
@@ -97,6 +97,7 @@ function statusOf(w: QuotaWindowView): QuotaStatus {
               />
             </template>
           </div>
+          <div v-if="r.view.extraUsage" class="w-text mono bal-wallet">{{ extraUsageText(r.view.extraUsage) }}</div>
         </div>
         <div v-else class="bal-amount mono">{{ r.view.text }}</div>
       </div>
