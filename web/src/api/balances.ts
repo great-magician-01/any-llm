@@ -8,10 +8,16 @@ export interface QuotaWindow {
   id: string; used_percent: string; reset_at?: string
 }
 
+/** 额度快照附带的余额钱包（Kimi 加油包 / Extra Usage） */
+export interface QuotaExtraUsage {
+  currency: string; balance: string; total: string
+  monthly_used: string; monthly_limit: string; monthly_limit_enabled: boolean
+}
+
 /** 归一化余额/额度 payload（后端存 JSON 文本，序列化后可能是对象或字符串） */
 export type BalancePayload =
   | { kind: 'balance'; is_available: boolean; balances: BalanceEntry[] }
-  | { kind: 'quota'; windows: QuotaWindow[] }
+  | { kind: 'quota'; windows: QuotaWindow[]; extra_usage?: QuotaExtraUsage }
 
 export interface BalanceSnapshot {
   id: number; upstream_id: number; upstream_name: string; vendor: string

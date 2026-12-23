@@ -206,6 +206,46 @@ describe('Dashboard 页', () => {
     expect(text).not.toContain('up-disabled')
   })
 
+  // 规则：余额/额度看板的额度型快照展示各窗口，Kimi 快照还要展示加油包
+  // 余额与本月已用/上限（后端归一化的 extra_usage 字段）
+  it('余额/额度看板展示额度窗口与 Kimi 加油包余额/本月用量', async () => {
+    api.on('get', '/usage/overview', { data: overview() })
+    api.on('get', '/keys', { data: { data: [] } })
+    api.on('get', '/upstreams', {
+      data: { data: [{ id: 1, name: 'kimi', enabled: true, daily_token_limit: 0, monthly_token_limit: 0 }] },
+    })
+    api.on('get', '/balances', {
+      data: {
+        data: [{
+          id: 1,
+          upstream_id: 1,
+          upstream_name: 'kimi',
+          vendor: 'kimi-coding',
+          payload: {
+            kind: 'quota',
+            windows: [
+              { id: 'five_hour', used_percent: '10.0', reset_at: '2030-01-02T03:04:05+08:00' },
+              { id: 'monthly', used_percent: '40.0' },
+            ],
+            extra_usage: {
+              currency: 'CNY', balance: '175.00', total: '200.00',
+              monthly_used: '50.00', monthly_limit: '100.00', monthly_limit_enabled: true,
+            },
+          },
+          created_at: new Date().toISOString(),
+        }],
+      },
+    })
+
+    wrapper = mountPage(Dashboard)
+    await flush()
+
+    const text = (wrapper.text()).replace(/\s+/g, ' ')
+    expect(text).toContain('5h 已用 10.0%')
+    expect(text).toContain('月 已用 40.0%')
+    expect(text).toContain('加油包 ¥175.00（本月已用 ¥50.00 / ¥100.00）')
+  })
+
   // 规则：复制必须走共享的 useClipboard——直接调 navigator.clipboard 在
   // HTTP + 非 localhost 的部署下会永远弹「复制失败」（历史上私藏过实现）
   it('从共享的 useClipboard 复制，不私藏剪贴板实现', () => {

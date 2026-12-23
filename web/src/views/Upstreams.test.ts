@@ -587,28 +587,42 @@ describe('Upstreams 页', () => {
     expect(bodyHas('余额/额度历史：deepseek')).toBe(true)
   })
 
-  // 规则：额度型快照按 5h / 周 / 月 三格展示已用百分比与重置时间；厂商本次没返回的
-  // 窗口留占位（避免「只剩周用量」看起来像 bug）；≥80% 的窗口用警告色
-  it('余额区：额度型快照展示三格窗口，缺省窗口留占位', async () => {
+  // 规则：额度型快照每个窗口一格（Kimi 新套餐为 5h + 月），附带的加油包单独
+  // 占一格显示余额与本月已用；≥80% 的窗口用警告色；缺省 5h 窗口仍补占位
+  it('余额区：额度型快照展示 5h/月窗口与加油包，≥80% 用警告色', async () => {
     await open([upstream()], undefined, [snapshot({
       vendor: 'kimi-coding',
       payload: {
         kind: 'quota',
         windows: [
-          { id: 'weekly', used_percent: '91', reset_at: '2030-01-02T03:04:05+08:00' },
+          { id: 'five_hour', used_percent: '91', reset_at: '2030-01-02T03:04:05+08:00' },
           { id: 'monthly', used_percent: '40' },
         ],
+        extra_usage: {
+          currency: 'CNY', balance: '175.00', total: '200.00',
+          monthly_used: '50.00', monthly_limit: '100.00', monthly_limit_enabled: true,
+        },
       },
     })])
 
     const cells = Array.from(card().querySelectorAll('.q'))
     const texts = cells.map(el => (el.textContent ?? '').replace(/\s+/g, ''))
     expect(texts).toHaveLength(3)
-    expect(texts[0]).toBe('5h—本次未返回')
-    expect(texts[1]).toContain('周91%')
-    expect(texts[2]).toBe('月40%')
-    expect(cells[1].querySelector('.quota-bar')?.classList.contains('warn')).toBe(true)
-    expect(cells[2].querySelector('.quota-bar')?.classList.contains('warn')).toBe(false)
+    expect(texts[0]).toContain('5h91%')
+    expect(texts[1]).toContain('月40%')
+    expect(texts[2]).toBe('加油包¥175.00本月已用¥50.00/¥100.00')
+    expect(cells[0].querySelector('.quota-bar')?.classList.contains('warn')).toBe(true)
+    expect(cells[1].querySelector('.quota-bar')?.classList.contains('warn')).toBe(false)
+  })
+
+  // 规则：Kimi 5h 窗口只在有活跃用量时返回；缺省时留占位而不是让格子消失
+  it('余额区：Kimi 快照缺 five_hour 窗口时补占位', async () => {
+    await open([upstream()], undefined, [snapshot({
+      vendor: 'kimi-coding',
+      payload: { kind: 'quota', windows: [{ id: 'monthly', used_percent: '40' }] },
+    })])
+    const texts = Array.from(card().querySelectorAll('.q')).map(el => (el.textContent ?? '').replace(/\s+/g, ''))
+    expect(texts).toEqual(['5h—本次未返回', '月40%'])
   })
 
   // 规则：模型明细按需加载——点「模型」展开面板时才 GET 一次；收起再展开不重复请求
