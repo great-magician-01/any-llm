@@ -866,6 +866,97 @@ describe('Upstreams 页', () => {
     expect(messagesOf('error').join('|')).toContain('拉取模型失败')
   })
 
+
+  // 规则：保存请求在途时勾选控件全部禁用；提交内容与成功提示按点击「保存所选」瞬间
+  // 的快照计算，保存期间用户改不了勾选，提示数量与实际提交集合一致
+  it('拉取模型：保存请求在途时勾选控件禁用，提示数量等于实际提交集合', async () => {
+    let resolveSave!: (v: any) => void
+    const savePending = new Promise<any>((resolve) => { resolveSave = resolve })
+    await open([upstream({ model_count: 1 })], (mock) => {
+      mock.on('get', '/upstreams/1/models', { data: { data: [model('m1')] } })
+      mock.on('post', '/upstreams/1/fetch-models', (call) => {
+        if (call.data?.preview) return { data: { models: ['m1', 'm2', 'm3'] } }
+        return savePending
+      })
+    })
+    await clickMoreItem('拉取模型')
+    expect(fetchModalOpen()).toBe(true)
+    fetchItem('m2').click()
+    await flush()
+    expect(bodyHas('已选 2 / 3')).toBe(true)
+
+    await clickIn(fetchModal(), '保存所选（2）')
+    // 请求挂起中：行勾选、工具条与取消按钮都应禁用，继续点击不会改变已选集合
+    expect(fetchItem('m1').classList.contains('n-checkbox--disabled')).toBe(true)
+    expect(fetchItem('m3').classList.contains('n-checkbox--disabled')).toBe(true)
+    fetchItem('m3').click()
+    await flush()
+    expect(bodyHas('已选 2 / 3')).toBe(true)
+    const cancelBtn = buttonsIn(fetchModal()).find((b) => (b.textContent ?? '').replace(/\s+/g, '') === '取消')
+    expect(cancelBtn?.disabled).toBe(true)
+
+    resolveSave({ data: { models: ['m1', 'm2'] } })
+    await flush(5)
+    const posts = api.callsTo('post', '/upstreams/1/fetch-models')
+    expect(posts).toHaveLength(2)
+    expect(posts[1].data.models).toEqual(['m1', 'm2'])
+    expect(fetchModalOpen()).toBe(false)
+    expect(messagesOf('success')).toContain('已保存所选模型（2 个）')
+  })
+
+  // 规则：保存成功后进入列表/明细刷新阶段时，保存锁必须已经释放——期间对另一上游
+  // 打开拉取模型弹窗应可正常取消，不能因为上一个保存的 reload 还挂着而被卡住
+  it('拉取模型：保存成功后的刷新在途时，新开的拉取弹窗仍可取消', async () => {
+    let resolveReload!: (v: any) => void
+    const reloadPending = new Promise<any>((resolve) => { resolveReload = resolve })
+    const list = [
+      upstream({ id: 1, name: 'alpha', model_count: 1 }),
+      upstream({ id: 2, name: 'beta', model_count: 1 }),
+    ]
+    await open(list, (mock) => {
+      // 第二次 GET /upstreams（保存后的 reload）挂起，制造「刷新未完成」窗口
+      mock.on('get', '/upstreams', () => reloadPending)
+      mock.on('get', '/upstreams/1/models', { data: { data: [model('m1')] } })
+      mock.on('get', '/upstreams/2/models', { data: { data: [model('b1', { id: 21, upstream_id: 2 })] } })
+      mock.on('post', '/upstreams/1/fetch-models', (call) => {
+        if (call.data?.preview) return { data: { models: ['m1', 'm2'] } }
+        return { data: { models: call.data?.models ?? [] } }
+      })
+      mock.on('post', '/upstreams/2/fetch-models', { data: { models: ['b1'] } })
+    })
+
+    await clickMoreItem('拉取模型')
+    expect(fetchModalOpen()).toBe(true)
+    await clickIn(fetchModal(), '保存所选（1）')
+    // 保存接口已返回、reload 挂起中：旧弹窗关闭，保存锁应已释放
+    expect(fetchModalOpen()).toBe(false)
+
+    // 展开第二张卡片的模型面板并发起拉取，打开新弹窗
+    const cards = Array.from(document.querySelectorAll('.up-card')) as HTMLElement[]
+    expect(cards).toHaveLength(2)
+    const expandBtn = buttonsIn(cards[1]).find((b) => (b.textContent ?? '').replace(/\s+/g, '').startsWith('模型'))
+    expect(expandBtn).toBeTruthy()
+    expandBtn!.click()
+    await flush()
+    const panel = cards[1].querySelector('.up-models') as HTMLElement | null
+    expect(panel).toBeTruthy()
+    const fetchBtn = buttonsIn(panel!).find((b) => (b.textContent ?? '').replace(/\s+/g, '') === '拉取模型')
+    expect(fetchBtn).toBeTruthy()
+    fetchBtn!.click()
+    await flush()
+    expect(fetchModalOpen()).toBe(true)
+    expect(bodyHas('选择要保存的模型：beta')).toBe(true)
+
+    const cancelBtn = buttonsIn(fetchModal()).find((b) => (b.textContent ?? '').replace(/\s+/g, '') === '取消')
+    expect(cancelBtn?.disabled).toBe(false)
+    await clickIn(fetchModal(), '取消')
+    expect(fetchModalOpen()).toBe(false)
+
+    // 放行挂起的 reload，避免测试结束时留下未决请求
+    resolveReload({ data: { data: list } })
+    await flush(5)
+  })
+
   // 规则：新建上游不再隐式 fetch_models=true 把上游所有模型一次性灌库；模型建完后通过「拉取模型」勾选添加
   it('添加上游：默认不静默全量拉取模型（fetch_models=false）', async () => {
     await open()

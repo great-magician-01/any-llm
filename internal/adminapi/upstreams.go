@@ -331,18 +331,38 @@ func (a *API) fetchModels(w http.ResponseWriter, r *http.Request, id int64) {
 	//   - {"models": [...]}：确认保存勾选子集——不再回源重拉，直接按所选名字集合同步
 	//     模型表（ReplaceModels 语义：软删未选中的非手动模型、保留手动模型与已配长度）；
 	//   - {"preview": true}：只回源拉取候选模型名返回，不写库（供前端弹窗勾选）；
-	//   - 空体 / {}：旧式「全量拉取并覆盖保存」，保留给直接调 API 的存量调用方。
-	var req struct {
-		Preview *bool     `json:"preview"`
-		Models  *[]string `json:"models"`
-	}
-	// 空请求体（Content-Length 0）走 EOF 分支按旧式处理，非法 JSON 响亮 400。
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+	//   - 空体 / {}（以及不带 models 的 {"preview": false}）：旧式「全量拉取并覆盖保存」，
+	//     保留给直接调 API 的存量调用方。
+	//   - 显式 null、preview 与 models 混用、字段类型不符：一律 400，不静默降级为旧式。
+	// 按「键是否存在」区分字段缺席与显式 null：*bool、*[]string 乃至结构体里的
+	// json.RawMessage 都会把 JSON null 解成 nil（与缺席不可区分），导致
+	// {"models":null} / {"preview":null} 被误当成旧式全量覆盖。
+	var raw json.RawMessage
+	if err := json.NewDecoder(r.Body).Decode(&raw); err != nil && !errors.Is(err, io.EOF) {
 		writeJSON(w, 400, map[string]any{"error": "invalid JSON"})
 		return
 	}
-	if req.Models != nil {
-		names := normalizeModelNames(*req.Models)
+	// 空请求体（EOF）与 {} 保持旧式全量拉取；显式 null / 非对象 / 字段类型不符一律 400。
+	fields := map[string]json.RawMessage{}
+	if trimmed := strings.TrimSpace(string(raw)); trimmed != "" {
+		if trimmed == "null" || json.Unmarshal([]byte(trimmed), &fields) != nil || fields == nil {
+			writeJSON(w, 400, map[string]any{"error": "invalid JSON"})
+			return
+		}
+	}
+	modelsRaw, hasModels := fields["models"]
+	previewRaw, hasPreview := fields["preview"]
+	if hasModels && hasPreview {
+		writeJSON(w, 400, map[string]any{"error": "preview and models cannot be combined"})
+		return
+	}
+	if hasModels {
+		var picked *[]string
+		if err := json.Unmarshal(modelsRaw, &picked); err != nil || picked == nil {
+			writeJSON(w, 400, map[string]any{"error": "models must be an array of strings"})
+			return
+		}
+		names := normalizeModelNames(*picked)
 		if err := a.writeSync(func(d *sql.DB) error { return store.ReplaceModels(d, id, names) }); err != nil {
 			logger.Error("admin: replace selected models DB write failed", "upstream", u.Name, "id", id, "err", err)
 			writeSyncErr(w, 500, err)
@@ -350,6 +370,15 @@ func (a *API) fetchModels(w http.ResponseWriter, r *http.Request, id int64) {
 		}
 		writeJSON(w, 200, map[string]any{"models": names})
 		return
+	}
+	preview := false
+	if hasPreview {
+		var p *bool
+		if err := json.Unmarshal(previewRaw, &p); err != nil || p == nil {
+			writeJSON(w, 400, map[string]any{"error": "preview must be a boolean"})
+			return
+		}
+		preview = *p
 	}
 	if a.client == nil {
 		writeJSON(w, 500, map[string]any{"error": "upstream client not configured"})
@@ -361,7 +390,7 @@ func (a *API) fetchModels(w http.ResponseWriter, r *http.Request, id int64) {
 		writeJSON(w, 502, map[string]any{"error": err.Error()})
 		return
 	}
-	if req.Preview != nil && *req.Preview {
+	if preview {
 		writeJSON(w, 200, map[string]any{"models": normalizeModelNames(names)})
 		return
 	}

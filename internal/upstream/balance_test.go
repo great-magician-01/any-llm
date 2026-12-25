@@ -510,6 +510,56 @@ func TestFetchBalance_MiniMaxFallback(t *testing.T) {
 	}
 }
 
+// TestFetchBalance_MiniMaxNoFallbackOnAuthError: 主接口 HTTP 401 属于鉴权失败，
+// 不应再请求旧接口（避免双倍请求），错误直接返回主接口的状态与文案。
+func TestFetchBalance_MiniMaxNoFallbackOnAuthError(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		w.WriteHeader(401)
+		w.Write([]byte(`{"base_resp":{"status_code":1004,"status_msg":"authorization failed"}}`))
+	}))
+	defer srv.Close()
+	registerTestHost(t, srv.URL, VendorMiniMax)
+
+	u := &store.Upstream{Name: "minimax", BaseURL: srv.URL + "/anthropic", APIKey: "bad"}
+	_, _, err := FetchBalance(context.Background(), http.DefaultClient, u)
+	if err == nil || !strings.Contains(err.Error(), "401") {
+		t.Fatalf("expected 401 error, got %v", err)
+	}
+	if len(paths) != 1 || paths[0] != "/backend/account/token_plan/remains_percent" {
+		t.Fatalf("auth failure must not hit fallback endpoint: paths=%v", paths)
+	}
+}
+
+// TestFetchBalance_MiniMaxBaseRespFallback: 主接口 200 但 base_resp 业务报错
+// （例如旧 key 不被新接口接受）仍回退旧接口，并可使用旧接口的成功结果。
+func TestFetchBalance_MiniMaxBaseRespFallback(t *testing.T) {
+	var paths []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		paths = append(paths, r.URL.Path)
+		if r.URL.Path == "/backend/account/token_plan/remains_percent" {
+			w.Write([]byte(`{"base_resp":{"status_code":1016,"status_msg":"invalid api key"}}`))
+			return
+		}
+		w.Write([]byte(`{"base_resp":{"status_code":0},"model_remains":[{"model_name":"general","current_interval_remaining_percent":90}]}`))
+	}))
+	defer srv.Close()
+	registerTestHost(t, srv.URL, VendorMiniMax)
+
+	u := &store.Upstream{Name: "minimax", BaseURL: srv.URL, APIKey: "old-key"}
+	vendor, payload, err := FetchBalance(context.Background(), http.DefaultClient, u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if vendor != VendorMiniMax || !strings.Contains(string(payload), `"used_percent":"10.0"`) {
+		t.Fatalf("vendor=%q payload=%s", vendor, payload)
+	}
+	if len(paths) != 2 || paths[1] != "/v1/token_plan/remains" {
+		t.Fatalf("paths=%v", paths)
+	}
+}
+
 // TestNormalizeMiniMaxRemains_Shapes: 覆盖旧版 remaining 计数（usage_count 是
 // 剩余量不是已用量）、status=3 无此窗口、status=2 已耗尽、used/total 折算（含
 // 加赠总额）、多模型时优先 general、以及 base_resp 业务错误。

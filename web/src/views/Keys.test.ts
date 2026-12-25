@@ -109,4 +109,42 @@ describe('Keys 页', () => {
     expect(SRC, '必须使用共享的 useKeyForms').toContain("from '@/composables/useKeyForms'")
     expect(SRC, '必须使用共享的 useClipboard').toContain("from '@/composables/useClipboard'")
   })
+
+  it('表格 scroll-x 走共享 fitScrollX（任何屏宽不出横向滚动条）', () => {
+    expect(SRC, '必须从 useTableFit 引入 fitScrollX').toContain('fitScrollX')
+    expect(SRC, 'scroll-x 必须由 fitScrollX 计算').toContain('fitScrollX(colW.value, tableWidth.value)')
+    expect(SRC, '不得把 scroll-x 抬高到容器宽之上').not.toContain('Math.max(sum, tableWidth.value || 0, 1080)')
+  })
+
+  // 规则：容器比 1080 窄（1280/1366 笔记本内容区）时 naive-ui 的 scroll-x（= 表格
+  // min-width）必须跟着容器收窄，否则出现横向滚动条、最右「操作」列被挤出首屏
+  it('容器宽 900 时表格 min-width 不超过容器宽（不出横向滚动条）', async () => {
+    const rectSpy = vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
+      return { width: 900, height: 600, top: 0, left: 0, bottom: 600, right: 900, x: 0, y: 0, toJSON: () => ({}) } as DOMRect
+    })
+    try {
+      await open()
+      const content = document.querySelector('.n-data-table-base-table-body .n-scrollbar-content') as HTMLElement | null
+      expect(content).toBeTruthy()
+      const minWidth = parseFloat(content!.style.minWidth || '0')
+      expect(minWidth).toBeGreaterThan(0)
+      expect(minWidth).toBeLessThanOrEqual(900)
+    } finally {
+      rectSpy.mockRestore()
+    }
+  })
+
+  // 规则：用量接口失败/未返回时仍展示密钥本身配置的日/月 token 上限（旧版是独立两列，
+  // 上限不能因为用量数据缺失而整行消失）；已用量未知时显示「—」而不是 0 或空白
+  it('用量接口失败时仍展示日/月 token 上限（已用显示 —）', async () => {
+    api.restore()
+    api = createApiMock().install()
+    api.on('get', '/keys', { data: { data: [{ ...KEY, daily_token_limit: 100000, monthly_token_limit: 500000 }] } })
+    api.on('get', '/usage/key/1', { status: 500, data: { error: 'usage backend down' } })
+    await open()
+
+    expect(bodyHas('— / 100k')).toBe(true)
+    expect(bodyHas('— / 500k')).toBe(true)
+    expect(messagesOf('error')).toHaveLength(0)
+  })
 })
