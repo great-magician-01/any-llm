@@ -107,4 +107,12 @@ describe('登录页落点', () => {
     expect(router.currentRoute.value.name).toBe('login')
     expect(bodyHas('密码错误')).toBe(true)
   })
+
+  // 规则：naive-ui 的 NInput 不把 $attrs 透传到内部 input，id 必须走 inputProps；
+  // 否则 <label for> 指向根 div，点击标签不聚焦、读屏也无法关联
+  it('管理员密码标签与密码输入框通过 id 关联', async () => {
+    await mountLoginAt('/login')
+    expect(wrapper!.find('label[for="login-password"]').exists()).toBe(true)
+    expect(wrapper!.find('input#login-password').exists()).toBe(true)
+  })
 })

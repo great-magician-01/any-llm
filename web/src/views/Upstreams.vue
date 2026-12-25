@@ -340,7 +340,7 @@ async function fetchM(id: number) {
 }
 
 function toggleFetchOne(name: string, checked: boolean) {
-  if (fetchManualSet.value.has(name)) return
+  if (fetchSaving.value || fetchManualSet.value.has(name)) return
   const set = new Set(fetchSelected.value)
   if (checked) set.add(name)
   else set.delete(name)
@@ -348,6 +348,7 @@ function toggleFetchOne(name: string, checked: boolean) {
 }
 /** 勾选/取消当前筛选出的模型（搜索状态下只作用筛选结果，不影响已选中的其它模型） */
 function toggleFetchAllFiltered(checked: boolean) {
+  if (fetchSaving.value) return
   const set = new Set(fetchSelected.value)
   for (const n of fetchFiltered.value) {
     if (checked) set.add(n)
@@ -356,29 +357,35 @@ function toggleFetchAllFiltered(checked: boolean) {
   fetchSelected.value = Array.from(set)
 }
 function selectAllFetched() {
+  if (fetchSaving.value) return
   fetchSelected.value = [...fetchOptions.value]
 }
 function clearFetchSelected() {
+  if (fetchSaving.value) return
   fetchSelected.value = [...fetchFixedManual.value]
 }
 
 async function confirmFetchModels() {
   const target = fetchTarget.value
   if (!target || fetchSaving.value || fetchOptions.value.length === 0) return
+  // 入参快照：保存请求在途时勾选集合可能继续变化，提交内容与成功计数必须一致
+  const selected = [...fetchSelected.value]
   fetchSaving.value = true
   try {
-    await saveSelectedModels(target.id, fetchSelected.value)
-    const savedCount = fetchSelected.value.length
-    showFetchModal.value = false
-    await reload()
-    let loaded = true
-    if (expandedIds.value.includes(target.id)) loaded = await loadModels(target.id)
-    if (loaded) message.success(`已保存所选模型（${savedCount} 个）`)
+    await saveSelectedModels(target.id, selected)
   } catch (e) {
     message.error('保存模型失败：' + errText(e))
+    return
   } finally {
+    // 保存请求一返回就释放保存锁：后续列表/明细刷新不算「保存中」，否则期间新开的
+    // 拉取弹窗会被 fetchSaving 卡住（无法取消/保存），要等旧流程刷新完才能操作
     fetchSaving.value = false
   }
+  showFetchModal.value = false
+  await reload()
+  let loaded = true
+  if (expandedIds.value.includes(target.id)) loaded = await loadModels(target.id)
+  if (loaded) message.success(`已保存所选模型（${selected.length} 个）`)
 }
 
 async function loadModels(id: number): Promise<boolean> {
@@ -830,12 +837,12 @@ onMounted(() => {
           <n-checkbox
             :checked="fetchAllFilteredChecked"
             :indeterminate="fetchIndeterminate"
-            :disabled="fetchFiltered.length === 0"
+            :disabled="fetchSaving || fetchFiltered.length === 0"
             @update:checked="toggleFetchAllFiltered"
           >全选{{ fetchKeyword.trim() ? '筛选结果' : '' }}</n-checkbox>
           <div class="fetch-tools">
-            <n-button size="tiny" quaternary :disabled="!fetchOptions.length" @click="selectAllFetched">全选全部</n-button>
-            <n-button size="tiny" quaternary @click="clearFetchSelected">清空选择</n-button>
+            <n-button size="tiny" quaternary :disabled="fetchSaving || !fetchOptions.length" @click="selectAllFetched">全选全部</n-button>
+            <n-button size="tiny" quaternary :disabled="fetchSaving" @click="clearFetchSelected">清空选择</n-button>
           </div>
           <span class="fetch-count num">已选 {{ fetchSelected.length }} / {{ fetchOptions.length }}</span>
         </div>
@@ -845,7 +852,7 @@ onMounted(() => {
             :key="name"
             class="fetch-item"
             :checked="fetchSelectedSet.has(name)"
-            :disabled="fetchManualSet.has(name)"
+            :disabled="fetchSaving || fetchManualSet.has(name)"
             @update:checked="(v: boolean) => toggleFetchOne(name, v)"
           >
             <span class="fetch-item-body">

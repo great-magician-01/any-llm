@@ -13,7 +13,7 @@ import { buildOpencodeJson } from '@/utils/opencodeConfig'
 import { collectExportModels, filterAllowedModels } from '@/utils/exportModels'
 import { useKeyForms } from '@/composables/useKeyForms'
 import { useClipboard } from '@/composables/useClipboard'
-import { useContainerWidth, fitColumns, KEYS_FIT_COLUMNS } from '@/composables/useTableFit'
+import { useContainerWidth, fitColumns, fitScrollX, KEYS_FIT_COLUMNS } from '@/composables/useTableFit'
 import { errText } from '@/utils/errText'
 import { quotaPercent, quotaStatus } from '@/utils/quota'
 import AppIcon from '@/components/AppIcon.vue'
@@ -83,10 +83,7 @@ const endpoints = computed(() => [
 const tableBox = ref<HTMLElement | null>(null)
 const { width: tableWidth } = useContainerWidth(tableBox)
 const colW = computed(() => fitColumns(tableWidth.value, KEYS_FIT_COLUMNS))
-const scrollX = computed(() => {
-  const sum = Object.values(colW.value).reduce((a, b) => a + b, 0)
-  return Math.max(sum, tableWidth.value || 0, 1080)
-})
+const scrollX = computed(() => fitScrollX(colW.value, tableWidth.value))
 
 const columns = computed<DataTableColumns<ExtKey>>(() => [
   {
@@ -125,26 +122,30 @@ const columns = computed<DataTableColumns<ExtKey>>(() => [
     width: colW.value.usage,
     render: (row) => {
       const u = usageByKey.value[row.id]
-      if (!u) return h('span', { style: 'color: var(--text-4)' }, '—')
-      const line = (label: string, used: number, limit: number) => {
-        const status = quotaStatus(used, limit)
+      // 用量接口失败/未返回时仍展示密钥配置的日/月上限（旧版两列独立于用量始终可见）；
+      // 已用未知显示「—」，不画进度条避免被误读成 0% 用量。
+      const line = (label: string, used: number | null, limit: number) => {
+        const hasUsage = used !== null
+        const status = used === null ? 'success' : quotaStatus(used, limit)
         const tone = status === 'error' ? ' err' : status === 'warning' ? ' warn' : ''
-        const pct = quotaPercent(used, limit)
-        const text = formatCompact(used) + ' / ' + (limit > 0 ? formatCompact(limit) : '不限')
-        const exact = formatInt(used) + (limit > 0 ? ' / ' + formatInt(limit) : '（不限）')
+        const pct = used === null ? 0 : quotaPercent(used, limit)
+        const text = (hasUsage ? formatCompact(used) : '—') + ' / ' + (limit > 0 ? formatCompact(limit) : '不限')
+        const exact = (hasUsage ? formatInt(used) : '—') + (limit > 0 ? ' / ' + formatInt(limit) : '（不限）')
         return h('div', { style: 'display: flex; align-items: center; gap: 8px; white-space: nowrap' }, [
           h('span', { style: 'color: var(--text-4); font-size: 11.5px; flex: none; width: 14px' }, label),
           h('span', { class: 'quota mono num-nw', style: 'flex: 1; min-width: 0; font-size: 11.5px', title: exact }, text),
           h('div', { style: 'width: 46px; flex: none; display: flex; align-items: center' }, [
-            limit > 0
-              ? h('div', { class: 'quota-bar' + tone, style: 'width: 46px; margin-top: 0' }, [h('i', { style: 'width: ' + pct + '%' })])
-              : h('span', { style: 'font-size: 10px; color: var(--text-4); width: 46px; text-align: right' }, '∞'),
+            limit <= 0
+              ? h('span', { style: 'font-size: 10px; color: var(--text-4); width: 46px; text-align: right' }, '∞')
+              : hasUsage
+                ? h('div', { class: 'quota-bar' + tone, style: 'width: 46px; margin-top: 0' }, [h('i', { style: 'width: ' + pct + '%' })])
+                : h('span', { style: 'font-size: 10px; color: var(--text-4); width: 46px; text-align: right' }, '—'),
           ]),
         ])
       }
       return h('div', { style: 'display: flex; flex-direction: column; gap: 5px' }, [
-        line('日', u.daily_tokens, row.daily_token_limit),
-        line('月', u.monthly_tokens, row.monthly_token_limit),
+        line('日', u ? u.daily_tokens : null, row.daily_token_limit),
+        line('月', u ? u.monthly_tokens : null, row.monthly_token_limit),
       ])
     },
   },

@@ -296,6 +296,52 @@ func TestFetchModelsInvalidBody(t *testing.T) {
 	}
 }
 
+// TestFetchModelsRejectsNullAndMixedModes: 显式 null / 非对象 / preview 与 models
+// 混用 / 字段类型不符必须 400，不能静默落进旧式「拉取并全量覆盖」（那会软删未勾选
+// 的自动模型并写入上游全部模型），也不能回源或改动现有模型。
+func TestFetchModelsRejectsNullAndMixedModes(t *testing.T) {
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Write([]byte(`{"data":[{"id":"should-not-be-fetched"}]}`))
+	}))
+	defer srv.Close()
+
+	a, d := setupAPI(t)
+	a.client = upstream.NewClient(http.DefaultClient)
+	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "u", BaseURL: srv.URL, APIKey: "k", Format: "openai"})
+	store.AddModel(d, uid, store.UpstreamModel{ModelName: "manual-keep", Manual: true})
+	store.AddModel(d, uid, store.UpstreamModel{ModelName: "old-auto", Manual: false})
+
+	path := upstreamIDPath(uid) + "/fetch-models"
+	for _, body := range []string{
+		`null`,
+		`{"models":null}`,
+		`{"preview":null}`,
+		`{"preview":true,"models":["x"]}`,
+		`{"models":"not-an-array"}`,
+		`{"preview":"yes"}`,
+		`[]`,
+	} {
+		req := httptest.NewRequest("POST", path, strings.NewReader(body))
+		w := httptest.NewRecorder()
+		a.Handler().ServeHTTP(w, req)
+		if w.Code != 400 {
+			t.Fatalf("body=%s status=%d want 400 body=%s", body, w.Code, w.Body.String())
+		}
+	}
+	if hits != 0 {
+		t.Fatalf("invalid bodies must not hit upstream, hits=%d", hits)
+	}
+	ms, err := store.ListModels(d, uid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ms) != 2 {
+		t.Fatalf("models changed on rejected bodies: %+v", ms)
+	}
+}
+
 // TestModelMultimodalAPI 走 HTTP 层钉住多模态开关：列表返回该字段、新增默认
 // 否、显式 true 落库、PUT 能改回去。
 func TestModelMultimodalAPI(t *testing.T) {

@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math"
@@ -185,9 +186,21 @@ func miniMaxFallbackURL(u *store.Upstream) (string, error) {
 	return parsed.Scheme + "://" + parsed.Host + "/v1/token_plan/remains", nil
 }
 
+// fetchHTTPError 携带厂商返回的非 2xx 状态码，供上层区分「接口路径不存在」
+// 与鉴权失败等其他 HTTP 错误；Error() 文本保持不变（upstream <code>: <body>）。
+type fetchHTTPError struct {
+	StatusCode int
+	Body       string
+}
+
+func (e *fetchHTTPError) Error() string {
+	return fmt.Sprintf("upstream %d: %s", e.StatusCode, e.Body)
+}
+
 // fetchMiniMaxRemains 依次尝试当前文档接口 remains_percent 与旧接口
-// token_plan/remains，任一成功即返回归一化 payload。新版接口在路径不存在或
-// base_resp 报错（如旧 key 不认）时才回退，避免对鉴权失败做双倍请求。
+// token_plan/remains，任一成功即返回归一化 payload。仅在路径不存在
+// （HTTP 404/405）、base_resp 业务报错或响应无法解析时才回退旧接口；
+// HTTP 401/403 鉴权失败与网络错误直接返回，避免对同一失败做双倍请求。
 func fetchMiniMaxRemains(ctx context.Context, httpClient *http.Client, u *store.Upstream) (json.RawMessage, error) {
 	primary, err := balanceURL(u, VendorMiniMax)
 	if err != nil {
@@ -200,23 +213,30 @@ func fetchMiniMaxRemains(ctx context.Context, httpClient *http.Client, u *store.
 	var primaryErr error
 	for i, target := range []string{primary, fallback} {
 		body, err := fetchBalanceBody(ctx, httpClient, target, u)
+		fallbackable := false
 		if err == nil {
 			logger.Debug("fetch balance: raw vendor body", "vendor", VendorMiniMax, "upstream", u.Name, "body", truncateLog(string(body), logDebugBodyCap))
 			var payload json.RawMessage
 			if payload, err = normalizeMiniMaxRemains(body); err == nil {
 				return payload, nil
 			}
+			// 200 但 base_resp 业务报错（如旧 key 不认）或响应形态不兼容：允许回退旧接口。
+			fallbackable = true
+		} else {
+			var statusErr *fetchHTTPError
+			fallbackable = errors.As(err, &statusErr) &&
+				(statusErr.StatusCode == http.StatusNotFound || statusErr.StatusCode == http.StatusMethodNotAllowed)
 		}
 		if i == 0 {
+			if !fallbackable {
+				return nil, err
+			}
 			primaryErr = err
 			continue
 		}
 		// 两个接口都失败时把主接口的错误一并带上（主接口的 base_resp 文案通常
 		// 更能说明原因，如 invalid api key），管理端手动刷新据此排障。
 		return nil, fmt.Errorf("%v; fallback: %v", primaryErr, err)
-	}
-	if primaryErr == nil {
-		primaryErr = fmt.Errorf("minimax balance fetch: no endpoint tried")
 	}
 	return nil, primaryErr
 }
@@ -248,7 +268,7 @@ func fetchBalanceBody(ctx context.Context, httpClient *http.Client, url string, 
 		)
 		// Truncate in the returned error too: admin handlers relay it into
 		// the JSON response, where a full vendor error page (HTML) is noise.
-		return nil, fmt.Errorf("upstream %d: %s", resp.StatusCode, truncateLog(string(body), logErrorBodyCap))
+		return nil, &fetchHTTPError{StatusCode: resp.StatusCode, Body: truncateLog(string(body), logErrorBodyCap)}
 	}
 	return body, nil
 }

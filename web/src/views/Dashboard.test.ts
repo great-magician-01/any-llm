@@ -35,6 +35,13 @@ const overview = (overrides: Record<string, any> = {}) => ({
   ...overrides,
 })
 
+/** /api/admin/metrics 最小响应（Dashboard 只读 p95_duration_ms 与 upstreams[].in_flight） */
+const metricsResp = () => ({
+  window: '1h', from: '', to: '', request_count: 0, ok_count: 0, error_count: 0, error_rate: 0,
+  avg_duration_ms: 0, p50_duration_ms: 0, p95_duration_ms: 120, p99_duration_ms: 0,
+  histogram: [], trend: [], upstreams: [], cooldowns: [],
+})
+
 /** 概览首屏：一个聚合请求 + 上游 + 密钥 + 余额快照。 */
 function baseRoutes(api: ApiMock) {
   api.on('get', '/usage/overview', { data: overview() })
@@ -244,6 +251,118 @@ describe('Dashboard 页', () => {
     expect(text).toContain('5h 已用 10.0%')
     expect(text).toContain('月 已用 40.0%')
     expect(text).toContain('加油包 ¥175.00（本月已用 ¥50.00 / ¥100.00）')
+  })
+
+
+  // 规则：实时并发「上限」只统计网关实际会调度的上游（启用且未过期）；
+  // max_concurrent=0 语义是「不限」，任一启用上游不限时整体显示不限
+  it('实时并发：上限只统计启用且未过期上游，0 并发显示不限', async () => {
+    const mountWith = async (list: any[]) => {
+      api.on('get', '/usage/overview', { data: overview() })
+      api.on('get', '/keys', { data: { data: [] } })
+      api.on('get', '/balances', { data: { data: [] } })
+      api.on('get', '/metrics', { data: metricsResp() })
+      api.on('get', '/upstreams', { data: { data: list } })
+      wrapper = mountPage(Dashboard)
+      await flush()
+      return wrapper.text()
+    }
+
+    let text = await mountWith([
+      { id: 1, name: 'finite', enabled: true, max_concurrent: 100, daily_token_limit: 0, monthly_token_limit: 0 },
+      { id: 2, name: 'off', enabled: false, max_concurrent: 500, daily_token_limit: 0, monthly_token_limit: 0 },
+      { id: 3, name: 'expired', enabled: true, expires_at: '2000-01-01T00:00:00+08:00', max_concurrent: 500, daily_token_limit: 0, monthly_token_limit: 0 },
+    ])
+    expect(text).toContain('上限 100')
+
+    wrapper!.unmount()
+    wrapper = null
+    api.restore()
+    api = createApiMock().install()
+    text = await mountWith([
+      { id: 1, name: 'unlimited', enabled: true, max_concurrent: 0, daily_token_limit: 0, monthly_token_limit: 0 },
+      { id: 2, name: 'finite', enabled: true, max_concurrent: 100, daily_token_limit: 0, monthly_token_limit: 0 },
+    ])
+    expect(text).toContain('上限 不限')
+
+    wrapper!.unmount()
+    wrapper = null
+    api.restore()
+    api = createApiMock().install()
+    text = await mountWith([
+      { id: 1, name: 'off', enabled: false, max_concurrent: 100, daily_token_limit: 0, monthly_token_limit: 0 },
+    ])
+    expect(text).toContain('上限 0')
+  })
+
+  // 规则：/usage/overview 的 daily 是固定 370 天零填充窗口（长度恒 > 0），
+  // 趋势图空态必须按「是否有调用数据」判断，不能按 daily.length
+  it('趋势图：零填充的全 0 daily 显示空态，有数据时才渲染柱图', async () => {
+    const dayStat = (day: string, total: number) => ({
+      day, request_count: total > 0 ? 1 : 0, total_tokens: total, prompt_tokens: total, completion_tokens: 0,
+      cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0, ok_count: total > 0 ? 1 : 0, error_count: 0,
+    })
+    const post = (daily: any[]) => ({
+      today: zeroTotals(), month: zeroTotals(), all_time: zeroTotals(), models: [], daily, upstream_totals: [],
+    })
+    api.on('get', '/usage/overview', { data: post(Array.from({ length: 370 }, () => dayStat('2026-12-01T00:00:00+08:00', 0))) })
+    api.on('get', '/upstreams', { data: { data: [] } })
+    api.on('get', '/keys', { data: { data: [] } })
+    api.on('get', '/balances', { data: { data: [] } })
+    wrapper = mountPage(Dashboard)
+    await flush()
+    expect(wrapper.text()).toContain('暂无每日趋势数据')
+
+    wrapper.unmount()
+    wrapper = null
+    api.restore()
+    api = createApiMock().install()
+    api.on('get', '/usage/overview', { data: post([dayStat('2026-12-01T00:00:00+08:00', 42)]) })
+    api.on('get', '/upstreams', { data: { data: [] } })
+    api.on('get', '/keys', { data: { data: [] } })
+    api.on('get', '/balances', { data: { data: [] } })
+    wrapper = mountPage(Dashboard)
+    await flush()
+    expect(wrapper.text()).not.toContain('暂无每日趋势数据')
+  })
+
+  // 规则：「本月 Token」卡的迷你趋势只取当前自然月的日桶，不能与「今日 Token」
+  // 复用同一段「近 14 天」数据（此前两条 spark 表达式完全相同）
+  it('本月 Token 迷你趋势只取当前自然月的日桶', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-25T12:00:00Z'))
+    try {
+      const dayStat = (day: string, total: number) => ({
+        day, request_count: 1, total_tokens: total, prompt_tokens: total, completion_tokens: 0,
+        cache_read_tokens: 0, cache_creation_tokens: 0, reasoning_tokens: 0, ok_count: 1, error_count: 0,
+      })
+      const daily = [
+        dayStat(new Date(Date.UTC(2026, 10, 25, 12)).toISOString(), 100),
+        dayStat(new Date(Date.UTC(2026, 10, 26, 12)).toISOString(), 90),
+        dayStat(new Date(Date.UTC(2026, 11, 10, 12)).toISOString(), 10),
+        dayStat(new Date(Date.UTC(2026, 11, 11, 12)).toISOString(), 20),
+        dayStat(new Date(Date.UTC(2026, 11, 12, 12)).toISOString(), 30),
+      ]
+      api.on('get', '/usage/overview', { data: { today: zeroTotals(), month: zeroTotals(), all_time: zeroTotals(), models: [], daily, upstream_totals: [] } })
+      api.on('get', '/upstreams', { data: { data: [] } })
+      api.on('get', '/keys', { data: { data: [] } })
+      api.on('get', '/balances', { data: { data: [] } })
+      wrapper = mountPage(Dashboard)
+      await flush()
+
+      const cards = Array.from(document.body.querySelectorAll('.stat-card')) as HTMLElement[]
+      const sparkOf = (label: string) => {
+        const c = cards.find((el) => (el.querySelector('.stat-label')?.textContent ?? '').includes(label))
+        return c?.querySelector('polyline')?.getAttribute('points') ?? ''
+      }
+      const todaySpark = sparkOf('今日 Token')
+      const monthSpark = sparkOf('本月 Token')
+      expect(todaySpark).not.toBe('')
+      expect(monthSpark).not.toBe('')
+      expect(monthSpark).not.toBe(todaySpark)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   // 规则：复制必须走共享的 useClipboard——直接调 navigator.clipboard 在

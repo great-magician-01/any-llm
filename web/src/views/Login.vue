@@ -44,7 +44,7 @@ async function login() {
 
       <label class="login-label" for="login-password">管理员密码</label>
       <n-input
-        id="login-password"
+        :input-props="{ id: 'login-password' }"
         v-model:value="password"
         type="password"
         size="large"

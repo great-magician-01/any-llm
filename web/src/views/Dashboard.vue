@@ -50,13 +50,30 @@ const tokenSeries = computed(() => [
 ])
 
 const tokenSpark = computed(() => daily.value.slice(-14).map((d) => d.total_tokens))
-const monthSpark = computed(() => daily.value.slice(-14).map((d) => d.total_tokens))
+// 本月 Token 的迷你趋势只看当前自然月的日桶（overview.daily 是近 370 天零填充窗口，
+// 不能直接复用「近 14 天」素材）
+const monthSpark = computed(() => {
+  const now = new Date()
+  return daily.value
+    .filter((d) => {
+      const day = new Date(d.day)
+      return !Number.isNaN(day.getTime()) && day.getFullYear() === now.getFullYear() && day.getMonth() === now.getMonth()
+    })
+    .map((d) => d.total_tokens)
+})
 const inFlightTotal = computed(() =>
   metrics.value ? metrics.value.upstreams.reduce((sum, u) => sum + u.in_flight, 0) : 0,
 )
-const maxConcurrentTotal = computed(() =>
-  metrics.value ? metrics.value.upstreams.reduce((sum, u) => sum + Math.max(0, u.max_concurrent), 0) : 0,
-)
+// 实时并发上限：只统计网关实际会调度的上游（启用且未过期，与「可用上游」同口径）；
+// max_concurrent === 0 表示不限，任一这样的上游存在时整体即不限。
+const concurrencyLimit = computed(() => {
+  const active = upstreamRows.value.filter((u) => u.enabled && !isExpired(u))
+  if (active.length === 0) return '0'
+  if (active.some((u) => !(u.max_concurrent > 0))) return '不限'
+  return formatInt(active.reduce((sum, u) => sum + u.max_concurrent, 0))
+})
+// overview.daily 是固定 370 天的零填充窗口，长度恒 > 0；趋势图空态必须看是否真有调用
+const hasDailyUsage = computed(() => daily.value.some((d) => d.total_tokens > 0 || d.request_count > 0))
 function formatDurationMs(ms: number): string {
   if (ms < 1000) return Math.round(ms) + ' ms'
   return (ms / 1000).toFixed(2) + ' s'
@@ -176,7 +193,7 @@ onUnmounted(() => clearInterval(timer))
       <StatCard
         label="实时并发"
         :value="metrics ? formatInt(inFlightTotal) : '—'"
-        :sub="metrics ? '上限 ' + (maxConcurrentTotal > 0 ? formatInt(maxConcurrentTotal) : '不限') + ' · P95 ' + formatDurationMs(metrics.p95_duration_ms) : '实时指标暂不可用 · 今日请求 ' + formatInt(today.requests)"
+        :sub="metrics ? '上限 ' + concurrencyLimit + ' · P95 ' + formatDurationMs(metrics.p95_duration_ms) : '实时指标暂不可用 · 今日请求 ' + formatInt(today.requests)"
         icon="server"
         spark-color="var(--chart-6)"
       />
@@ -220,7 +237,7 @@ onUnmounted(() => clearInterval(timer))
           </div>
         </template>
         <BarChart
-          v-if="daily.length"
+          v-if="hasDailyUsage"
           :labels="trendLabels"
           :series="tokenSeries"
           mode="stacked"
