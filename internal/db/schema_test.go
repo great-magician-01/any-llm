@@ -537,3 +537,22 @@ func TestConversationShardColsMatchSchema(t *testing.T) {
 		}
 	}
 }
+
+// TestSchemaUsageDailyRollupIndex 盯住日汇总表的唯一键：InsertUsage 的
+// ON CONFLICT / ON DUPLICATE KEY 以它为冲突目标，日/月窗口也靠 day 前缀范围
+// 扫描；三种方言都必须从同一份声明渲染出来。
+func TestSchemaUsageDailyRollupIndex(t *testing.T) {
+	tbl, ok := schemaTableByName("usage_daily_rollups")
+	if !ok {
+		t.Fatal("usage_daily_rollups missing")
+	}
+	sqliteDDL := joinDDL(mustDDL(t, tbl, DialectSQLite, DDLConfig{IfNotExists: true})[1:])
+	const wantSQLite = "CREATE UNIQUE INDEX IF NOT EXISTS idx_usage_daily_rollups_key ON usage_daily_rollups(day, model, upstream_id)"
+	if !strings.Contains(sqliteDDL, wantSQLite) {
+		t.Errorf("SQLite usage_daily_rollups index statement wrong:\n%s", sqliteDDL)
+	}
+	mysqlDDL := mustDDL(t, tbl, DialectMySQL, DDLConfig{IfNotExists: true})[0]
+	if !strings.Contains(mysqlDDL, "UNIQUE KEY `idx_usage_daily_rollups_key` (`day`, `model`, `upstream_id`)") {
+		t.Errorf("MySQL usage_daily_rollups inline unique key wrong:\n%s", mysqlDDL)
+	}
+}

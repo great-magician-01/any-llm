@@ -86,6 +86,28 @@ func UpsertSuffix(d *sql.DB, conflictCols string, copyCols ...string) string {
 	return " ON CONFLICT (" + conflictCols + ") DO UPDATE SET " + strings.Join(sets, ", ")
 }
 
+// UpsertAddSuffix 返回「冲突时把新值累加到已有行」的方言后缀。与 UpsertSuffix 的
+// 覆盖语义不同，这里每个列写 col = 旧值 + 新值（PG/SQLite 的 excluded.col，MySQL
+// 的 VALUES(col)），供计数/求和型汇总表（usage_daily_rollups）使用。
+//
+// table 是目标表名：PG 的 ON CONFLICT DO UPDATE 里 excluded 与目标表同处一个
+// 命名空间，裸写 RHS 列名会报 ambiguous column，旧值必须用表名限定（SQLite 也
+// 接受同样的限定写法）；MySQL 的 VALUES(col) 路径不需要。
+func UpsertAddSuffix(d *sql.DB, table, conflictCols string, addCols ...string) string {
+	if DialectOf(d) == DialectMySQL {
+		sets := make([]string, len(addCols))
+		for i, c := range addCols {
+			sets[i] = c + " = " + c + " + VALUES(" + c + ")"
+		}
+		return " ON DUPLICATE KEY UPDATE " + strings.Join(sets, ", ")
+	}
+	sets := make([]string, len(addCols))
+	for i, c := range addCols {
+		sets[i] = c + " = " + table + "." + c + " + excluded." + c
+	}
+	return " ON CONFLICT (" + conflictCols + ") DO UPDATE SET " + strings.Join(sets, ", ")
+}
+
 // JSONPlaceholder 返回把该列的值按 JSON 绑定的占位符。PG 的 jsonb 列需要显式
 // 转换，否则驱动发来的 text 参数会被拒；SQLite/MySQL 直接绑字符串即可。
 //

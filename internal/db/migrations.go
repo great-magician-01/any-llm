@@ -2,6 +2,7 @@ package db
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -429,6 +430,59 @@ func ensureExtKeyLabelIndex(d *sql.DB) {
 	}
 	logger.Warn("db: 无法创建 ext_keys label 唯一索引（存在重名活跃 key）；应用层检查仍生效，人工去重后重启自动补上",
 		"err", err, "duplicates", dupes)
+}
+
+// migrateUsageDailyRollup 给存量库回填日汇总表（usage_daily_rollups）。
+//
+// 新库或正常重启时汇总表非空（或明细为空），直接返回；只有升级到本版本后的
+// 首次启动（表刚由 migrateMain 建出、汇总行数为 0，而 usage_records 已有存量）
+// 才会执行一次聚合。整段回填放在一个事务里：中途失败整段回滚，下次启动重试，
+// 不会留下半截汇总。分组维度与 InsertUsage 的 upsert 键完全一致
+// （本地日、model、COALESCE(upstream_id, 0)），回填结果与逐条累加等价。
+func migrateUsageDailyRollup(d *sql.DB) error {
+	// 只探是否存在行（LIMIT 1）而不是 COUNT(*)：正常重启时明细表可能已有百万行，
+	// 没必要为了判断「要不要回填」把整张明细表数一遍。
+	var one int
+	err := d.QueryRow("SELECT 1 FROM usage_daily_rollups LIMIT 1").Scan(&one)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("check usage_daily_rollups: %w", err)
+	}
+	err = d.QueryRow("SELECT 1 FROM usage_records LIMIT 1").Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("check usage_records for rollup backfill: %w", err)
+	}
+	dayExpr := DayBucketExpr(d, "created_at")
+	q := "INSERT INTO usage_daily_rollups " +
+		"(day, model, upstream_id, request_count, total_tokens, " +
+		"prompt_tokens, completion_tokens, cache_read_tokens, cache_creation_tokens, reasoning_tokens, " +
+		"ok_count, error_count) " +
+		"SELECT " + dayExpr + ", model, COALESCE(upstream_id, 0), " +
+		"COUNT(*), COALESCE(SUM(total_tokens), 0), " +
+		"COALESCE(SUM(prompt_tokens), 0), COALESCE(SUM(completion_tokens), 0), " +
+		"COALESCE(SUM(cache_read_tokens), 0), COALESCE(SUM(cache_creation_tokens), 0), " +
+		"COALESCE(SUM(reasoning_tokens), 0), " +
+		"COALESCE(SUM(CASE WHEN status='ok' THEN 1 ELSE 0 END), 0), " +
+		"COALESCE(SUM(CASE WHEN status='error' THEN 1 ELSE 0 END), 0) " +
+		"FROM usage_records " +
+		"GROUP BY " + dayExpr + ", model, COALESCE(upstream_id, 0)"
+	tx, err := d.Begin()
+	if err != nil {
+		return fmt.Errorf("begin usage daily rollup backfill: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(q); err != nil {
+		return fmt.Errorf("backfill usage_daily_rollups: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit usage daily rollup backfill: %w", err)
+	}
+	return nil
 }
 
 // MigrateForTest 对已连接的库执行与 Open* 相同的完整迁移管线。导出供其他包

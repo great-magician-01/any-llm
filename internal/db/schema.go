@@ -222,6 +222,44 @@ var schemaTables = []Table{
 		},
 	},
 	{
+		// usage_daily_rollups 是 usage_records 的日汇总：每个本地日 × 模型 × 上游一行，
+		// InsertUsage 在同一事务里累加（见 store.addUsageDailyRollup），升级时由
+		// migrateUsageDailyRollup 从存量明细回填一次。首页概览与每日统计都读这张表，
+		// 不再每次请求扫全量 usage_records；usage_records 只追加不删除/更新，两者口径
+		// 保持一致（若将来给明细加清理/归档，必须同步扣减本表）。
+		//
+		// day 存本地日 "YYYY-MM-DD" 文本（与 db.DayBucketExpr 的产出同格式），日/月
+		// 窗口过滤直接按文本比较，跨方言无日期函数差异。upstream_id 用 0 作「无上游」
+		// 哨兵：usage_records.upstream_id 可空，而 NULL 不参与唯一索引去重，会让同一
+		// (day, model) 的无上游记录各占一行。
+		//
+		// 计数/求和列一律 BIGINT：单行明细是 int，但按日累加后 token 总量可能超过
+		// int32（PG INTEGER / MySQL INT 上限约 21 亿）。唯一键
+		// (day 10 + model 512 + upstream_id) 在 utf8mb4 下约 2096 字节，低于 3072。
+		Name: "usage_daily_rollups",
+		Cols: []Column{
+			{Name: "id", Type: TypeBigInt, AutoID: true},
+			{Name: "day", Type: TypeText, Len: 10},
+			{Name: "model", Type: TypeText, Len: 512},
+			{Name: "upstream_id", Type: TypeBigInt, Default: "0"},
+			{Name: "request_count", Type: TypeBigInt, Default: "0"},
+			{Name: "total_tokens", Type: TypeBigInt, Default: "0"},
+			{Name: "prompt_tokens", Type: TypeBigInt, Default: "0"},
+			{Name: "completion_tokens", Type: TypeBigInt, Default: "0"},
+			{Name: "cache_read_tokens", Type: TypeBigInt, Default: "0"},
+			{Name: "cache_creation_tokens", Type: TypeBigInt, Default: "0"},
+			{Name: "reasoning_tokens", Type: TypeBigInt, Default: "0"},
+			{Name: "ok_count", Type: TypeBigInt, Default: "0"},
+			{Name: "error_count", Type: TypeBigInt, Default: "0"},
+		},
+		Idx: []Index{
+			// InsertUsage 的 ON CONFLICT / ON DUPLICATE KEY 冲突目标，也是日/月窗口
+			// 按 day 范围扫描的入口（day 列在前）。普通唯一索引（Where 为空），
+			// PG/SQLite 走 migratePartialUniqueIndexes 建，MySQL 内联在 CREATE TABLE。
+			{Name: "idx_usage_daily_rollups_key", Columns: []string{"day", "model", "upstream_id"}, Unique: true},
+		},
+	},
+	{
 		Name: "response_sessions",
 		Cols: []Column{
 			// id 是 "resp_" + 32 位十六进制，37 字符。MySQL 上 TEXT 不能作主键，

@@ -140,3 +140,58 @@ func TestUsageOverviewStatsEmptyArrays(t *testing.T) {
 		t.Fatalf("empty overview sizes models=%d upstreams=%d daily=%d", len(got.Models), len(got.UpstreamTotals), len(got.Daily))
 	}
 }
+
+// TestInsertUsageRollsUpByDayModelUpstream 盯住日汇总表的累加语义：同一
+// (本地日, model, upstream) 的多条明细只占一行、各计数列相加；upstream_id 为空
+// 归到哨兵 0，不混进 overview 的 upstream_totals。
+func TestInsertUsageRollsUpByDayModelUpstream(t *testing.T) {
+	d := testDB(t)
+	now := time.Now()
+	uid := int64(3)
+	for i := 0; i < 2; i++ {
+		if err := InsertUsage(d, &UsageRecord{
+			UpstreamID: &uid, UpstreamName: "u", Model: "m",
+			TotalTokens: 10, PromptTokens: 6, Status: "ok", CreatedAt: now,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := InsertUsage(d, &UsageRecord{
+		Model: "m", TotalTokens: 5, Status: "error", CreatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	day := now.In(time.Local).Format("2006-01-02")
+	var rows int
+	if err := d.QueryRow("SELECT COUNT(*) FROM usage_daily_rollups WHERE day = ? AND model = ?", day, "m").Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	if rows != 2 {
+		t.Fatalf("rollup rows=%d want 2 (upstream %d + sentinel 0)", rows, uid)
+	}
+	var req, total, ok, errCount int
+	if err := d.QueryRow("SELECT request_count, total_tokens, ok_count, error_count FROM usage_daily_rollups WHERE day = ? AND model = ? AND upstream_id = ?", day, "m", uid).Scan(&req, &total, &ok, &errCount); err != nil {
+		t.Fatal(err)
+	}
+	if req != 2 || total != 20 || ok != 2 || errCount != 0 {
+		t.Fatalf("upstream rollup=%d/%d/%d/%d want 2/20/2/0", req, total, ok, errCount)
+	}
+	if err := d.QueryRow("SELECT request_count, total_tokens, ok_count, error_count FROM usage_daily_rollups WHERE day = ? AND model = ? AND upstream_id = 0", day, "m").Scan(&req, &total, &ok, &errCount); err != nil {
+		t.Fatal(err)
+	}
+	if req != 1 || total != 5 || ok != 0 || errCount != 1 {
+		t.Fatalf("no-upstream rollup=%d/%d/%d/%d want 1/5/0/1", req, total, ok, errCount)
+	}
+
+	ov, err := UsageOverviewStats(d)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(ov.UpstreamTotals) != 1 || ov.UpstreamTotals[0].UpstreamID != uid || ov.UpstreamTotals[0].MonthlyTokens != 20 {
+		t.Fatalf("upstream_totals=%+v", ov.UpstreamTotals)
+	}
+	if ov.Today.RequestCount != 3 || ov.Today.TotalTokens != 25 || ov.Today.OkCount != 2 || ov.Today.ErrorCount != 1 {
+		t.Fatalf("today=%+v want 3/25/2/1", ov.Today)
+	}
+}
