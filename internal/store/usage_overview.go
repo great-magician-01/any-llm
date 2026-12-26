@@ -48,9 +48,10 @@ type UsageOverview struct {
 
 const usageOverviewTopModels = 8
 
-// UsageOverviewStats 用三条相互独立的查询替代首页原先的三份模型汇总、一份
-// 每日汇总以及每个上游两条 SumTokens。三条查询并行，保留原先浏览器并发请求
-// 的延迟特征，同时把数据库扫描次数和 HTTP 扇出降下来。
+// UsageOverviewStats 用三条查询组装首页数据，全部读取日汇总表
+// usage_daily_rollups（InsertUsage 逐条累加、启动迁移回填存量），不再每次请求
+// 扫描 usage_records 全量明细；汇总表行数是 天×模型×上游 的量级，数据量增长
+// 不再线性拖慢接口。三条查询仍并行，在 MySQL/PG 上摊平网络往返。
 func UsageOverviewStats(d *sql.DB) (*UsageOverview, error) {
 	now := time.Now()
 	dayStart, dayEnd, monthStart, monthEnd := TokenWindows(now)
@@ -89,28 +90,31 @@ func UsageOverviewStats(d *sql.DB) (*UsageOverview, error) {
 	return out, nil
 }
 
-// fillUsageOverviewSummary 一次全表分组扫描同时得到累计、本月、今日汇总和
-// 本月模型 Top。累计卡片需要所有模型，因此不能在 SQL 里只 LIMIT Top N；先在
-// Go 中累加全部行，再裁出展示用的前 8 个模型。
+// fillUsageOverviewSummary 按模型聚合日汇总表，同时得到累计、本月、今日汇总
+// 和本月模型 Top。累计卡片需要所有模型，因此不能在 SQL 里只 LIMIT Top N；先在
+// Go 中累加全部行，再裁出展示用的前 8 个模型。汇总表只有 天×模型×上游 的量级，
+// 分组代价可以忽略。
 func fillUsageOverviewSummary(d *sql.DB, out *UsageOverview, dayStart, monthStart time.Time) error {
-	// 首页旧接口的今日/本月查询只有 from、没有 to；这里保留相同口径。
+	// 首页旧接口的今日/本月查询只有 from、没有 to；这里保留相同口径：day 是
+	// 本地日文本，day >= monthStart 即本月、day >= dayStart 即今日。
 	// 每个窗口重复四次参数，分别计算请求、token、成功、失败。
+	dayStartDay, monthStartDay := dayStart.Format("2006-01-02"), monthStart.Format("2006-01-02")
 	q := `SELECT model,
-		COUNT(*), COALESCE(SUM(total_tokens), 0),
-		COALESCE(SUM(CASE WHEN status='ok' THEN 1 ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN status='error' THEN 1 ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN created_at >= ? THEN total_tokens ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN created_at >= ? AND status='ok' THEN 1 ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN created_at >= ? AND status='error' THEN 1 ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN created_at >= ? THEN 1 ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN created_at >= ? THEN total_tokens ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN created_at >= ? AND status='ok' THEN 1 ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN created_at >= ? AND status='error' THEN 1 ELSE 0 END), 0)
-		FROM usage_records GROUP BY model`
+		COALESCE(SUM(request_count), 0), COALESCE(SUM(total_tokens), 0),
+		COALESCE(SUM(ok_count), 0),
+		COALESCE(SUM(error_count), 0),
+		COALESCE(SUM(CASE WHEN day >= ? THEN request_count ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN day >= ? THEN total_tokens ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN day >= ? THEN ok_count ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN day >= ? THEN error_count ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN day >= ? THEN request_count ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN day >= ? THEN total_tokens ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN day >= ? THEN ok_count ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN day >= ? THEN error_count ELSE 0 END), 0)
+		FROM usage_daily_rollups GROUP BY model`
 	args := []any{
-		monthStart, monthStart, monthStart, monthStart,
-		dayStart, dayStart, dayStart, dayStart,
+		monthStartDay, monthStartDay, monthStartDay, monthStartDay,
+		dayStartDay, dayStartDay, dayStartDay, dayStartDay,
 	}
 	rows, err := d.Query(db.Rebind(d, q), args...)
 	if err != nil {
@@ -169,14 +173,18 @@ func addUsageOverviewTotals(dst *UsageOverviewTotals, src UsageOverviewTotals) {
 }
 
 // usageOverviewUpstreamTotals 一次 GROUP BY 取代每个上游的今日/本月两次查询。
-// WHERE 把扫描限制在本月，月总量直接 SUM，日总量用条件聚合取出。
+// 读日汇总表：WHERE 把扫描限制在本月，月总量直接 SUM，日总量用条件聚合取出。
+// upstream_id = 0 是「无上游」哨兵（对应 usage_records.upstream_id IS NULL），
+// 与旧查询的 upstream_id IS NOT NULL 口径一致，排除在外。
 func usageOverviewUpstreamTotals(d *sql.DB, dayStart, dayEnd, monthStart, monthEnd time.Time) ([]UsageUpstreamTotal, error) {
+	dayStartDay, dayEndDay := dayStart.Format("2006-01-02"), dayEnd.Format("2006-01-02")
+	monthStartDay, monthEndDay := monthStart.Format("2006-01-02"), monthEnd.Format("2006-01-02")
 	rows, err := d.Query(db.Rebind(d, `SELECT upstream_id,
-		COALESCE(SUM(CASE WHEN created_at >= ? AND created_at < ? THEN total_tokens ELSE 0 END), 0),
+		COALESCE(SUM(CASE WHEN day >= ? AND day < ? THEN total_tokens ELSE 0 END), 0),
 		COALESCE(SUM(total_tokens), 0)
-		FROM usage_records
-		WHERE upstream_id IS NOT NULL AND created_at >= ? AND created_at < ?
-		GROUP BY upstream_id ORDER BY upstream_id`), dayStart, dayEnd, monthStart, monthEnd)
+		FROM usage_daily_rollups
+		WHERE upstream_id <> 0 AND day >= ? AND day < ?
+		GROUP BY upstream_id ORDER BY upstream_id`), dayStartDay, dayEndDay, monthStartDay, monthEndDay)
 	if err != nil {
 		return nil, fmt.Errorf("usage overview upstream totals: %w", err)
 	}

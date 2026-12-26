@@ -94,17 +94,17 @@ func usageDailyStatsAt(d *sql.DB, days int, from, to string, now time.Time) ([]U
 	if days < 1 {
 		days = 1
 	}
-	// 三种方言各有一个「截到本地日」的表达式，统一产出 "YYYY-MM-DD" 文本：
-	// PG 用 date_trunc，MySQL 用 DATE_FORMAT，SQLite 取前 10 个字符
-	// （modernc/sqlite 把 time.Time 存成驱动格式，SQLite 的日期函数解析不了）。
-	bucketExpr := db.DayBucketExpr(d, "created_at")
-	rows, err := d.Query(db.Rebind(d, `SELECT `+bucketExpr+` AS bucket,
-		COUNT(*),
+	// 读日汇总表 usage_daily_rollups（InsertUsage 逐条累加、启动时回填），不再
+	// 每次请求扫 usage_records 全量明细。day 是本地日 "YYYY-MM-DD" 文本，窗口两端
+	// 按本地日格式化后直接做文本范围比较，与 TokenWindows 的日历日口径一致。
+	startDay, endDay := start.Format("2006-01-02"), end.Format("2006-01-02")
+	rows, err := d.Query(db.Rebind(d, `SELECT day,
+		COALESCE(SUM(request_count), 0),
 		COALESCE(SUM(total_tokens), 0), COALESCE(SUM(prompt_tokens), 0), COALESCE(SUM(completion_tokens), 0),
 		COALESCE(SUM(cache_read_tokens), 0), COALESCE(SUM(cache_creation_tokens), 0), COALESCE(SUM(reasoning_tokens), 0),
-		COALESCE(SUM(CASE WHEN status='ok' THEN 1 ELSE 0 END), 0),
-		COALESCE(SUM(CASE WHEN status='error' THEN 1 ELSE 0 END), 0)
-		FROM usage_records WHERE created_at >= ? AND created_at < ? GROUP BY bucket ORDER BY bucket`), start, end)
+		COALESCE(SUM(ok_count), 0),
+		COALESCE(SUM(error_count), 0)
+		FROM usage_daily_rollups WHERE day >= ? AND day < ? GROUP BY day ORDER BY day`), startDay, endDay)
 	if err != nil {
 		return nil, fmt.Errorf("usage daily stats: %w", err)
 	}
@@ -179,7 +179,14 @@ func InsertUsage(d *sql.DB, r *UsageRecord) error {
 	if ts.IsZero() {
 		ts = time.Now()
 	}
-	_, err := d.Exec(db.Rebind(d, `INSERT INTO usage_records
+	// 明细与日汇总必须同生共死：同一事务里先写 usage_records，再累加
+	// usage_daily_rollups，避免一条成功另一条失败让概览永久少算/多算。
+	tx, err := d.Begin()
+	if err != nil {
+		return fmt.Errorf("insert usage: begin: %w", err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(db.Rebind(d, `INSERT INTO usage_records
 		(ext_key_id, upstream_id, upstream_name, model, in_format, up_format,
 		 prompt_tokens, completion_tokens, total_tokens,
 		 cache_read_tokens, cache_creation_tokens, reasoning_tokens,
@@ -188,11 +195,42 @@ func InsertUsage(d *sql.DB, r *UsageRecord) error {
 		r.ExtKeyID, r.UpstreamID, r.UpstreamName, r.Model, r.InFormat, r.UpFormat,
 		r.PromptTokens, r.CompletionTokens, r.TotalTokens,
 		r.CacheReadTokens, r.CacheCreationTokens, r.ReasoningTokens,
-		r.DurationMs, b2i(r.Stream), r.Status, r.ErrorCode, r.ErrorBody, ts)
-	if err != nil {
+		r.DurationMs, b2i(r.Stream), r.Status, r.ErrorCode, r.ErrorBody, ts); err != nil {
 		return fmt.Errorf("insert usage: %w", err)
 	}
+	if err := addUsageDailyRollup(tx, d, r, ts); err != nil {
+		return fmt.Errorf("insert usage: daily rollup: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("insert usage: commit: %w", err)
+	}
 	return nil
+}
+
+// addUsageDailyRollup 把一条用量累加到日汇总表 usage_daily_rollups。
+// 维度是 (本地日, model, upstream_id)，upstream_id 为空时记 0（哨兵值，见
+// schema.go 的表注释）。命中唯一键时各计数列直接加上本次增量，同一维度一天
+// 只占一行；概览、每日统计都读这张表，不再扫 usage_records。
+func addUsageDailyRollup(tx *sql.Tx, d *sql.DB, r *UsageRecord, ts time.Time) error {
+	upstreamID := int64(0)
+	if r.UpstreamID != nil {
+		upstreamID = *r.UpstreamID
+	}
+	q := `INSERT INTO usage_daily_rollups
+		(day, model, upstream_id, request_count, total_tokens,
+		 prompt_tokens, completion_tokens, cache_read_tokens, cache_creation_tokens, reasoning_tokens,
+		 ok_count, error_count)
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?)` +
+		db.UpsertAddSuffix(d, "usage_daily_rollups", "day, model, upstream_id",
+			"request_count", "total_tokens", "prompt_tokens", "completion_tokens",
+			"cache_read_tokens", "cache_creation_tokens", "reasoning_tokens", "ok_count", "error_count")
+	_, err := tx.Exec(db.Rebind(d, q),
+		// 与 created_at 的存储口径一致：服务器本地日（跨时区传入也会归到本地日）。
+		ts.In(time.Local).Format("2006-01-02"), r.Model, upstreamID,
+		1, r.TotalTokens, r.PromptTokens, r.CompletionTokens,
+		r.CacheReadTokens, r.CacheCreationTokens, r.ReasoningTokens,
+		b2i(r.Status == "ok"), b2i(r.Status == "error"))
+	return err
 }
 
 // ErrInvalidGroupBy 报告 group_by 参数不在白名单内；handler 据此回 400 而不是
