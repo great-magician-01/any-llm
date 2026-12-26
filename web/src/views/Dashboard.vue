@@ -261,20 +261,16 @@ onUnmounted(() => clearInterval(timer))
         <div v-else class="rank-list">
           <div v-for="(m, i) in topModels" :key="m.group_key" class="rank-item">
             <span class="rank-no mono" :class="{ top: i < 3 }">{{ i + 1 }}</span>
-            <div class="rank-main">
-              <div class="rank-head">
-                <span class="rank-name mono">{{ m.group_key }}</span>
-                <span class="rank-share mono">{{ formatPercent(m.total_tokens, sumTopTokens) }}</span>
-              </div>
-              <div class="rank-bar">
-                <div
-                  class="rank-bar-fill"
-                  :style="{ width: Math.max(2, (m.total_tokens / maxModelTokens) * 100) + '%' }"
-                ></div>
-              </div>
-              <div class="rank-sub">请求 {{ formatInt(m.request_count) }} · 成功率 {{ formatPercent(m.ok_count, m.request_count) }}</div>
-            </div>
+            <span class="rank-name mono" :title="m.group_key">{{ m.group_key }}</span>
+            <span class="rank-bar">
+              <i
+                class="rank-bar-fill"
+                :style="{ width: Math.max(2, (m.total_tokens / maxModelTokens) * 100) + '%' }"
+              ></i>
+            </span>
+            <span class="rank-share mono">{{ formatPercent(m.total_tokens, sumTopTokens) }}</span>
             <span class="rank-val mono">{{ formatCompact(m.total_tokens) }}</span>
+            <span class="rank-meta">请求 {{ formatInt(m.request_count) }} · 成功率 {{ formatPercent(m.ok_count, m.request_count) }}</span>
           </div>
         </div>
       </n-card>
@@ -347,19 +343,26 @@ onUnmounted(() => clearInterval(timer))
   display: grid;
   grid-template-columns: minmax(0, 1.75fr) minmax(0, 1fr);
   gap: var(--s4);
-  align-items: start;
+  align-items: stretch;
 }
 .dash-mid-grid {
   margin-top: var(--s4);
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: var(--s4);
-  align-items: start;
+  align-items: stretch;
 }
-@media (max-width: 1100px) {
+/* 全局 .panel + .panel 的纵向间距只适用于直接堆叠的卡片；网格里第二列同为 .panel，
+   不清掉会把右列整体压下去 20px（两列顶部不再对齐） */
+.dash-top-grid > .panel + .panel,
+.dash-mid-grid > .panel + .panel {
+  margin-top: 0;
+}
+/* 单列用 minmax(0, 1fr)：裸 1fr 会被网格项的最小内容宽度（图表 svg 初始 560px）撑破，窄屏出横向滚动 */
+@media (max-width: 1200px) {
   .dash-top-grid,
   .dash-mid-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 .trend-extra {
@@ -370,15 +373,18 @@ onUnmounted(() => clearInterval(timer))
 }
 
 .rank-list {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+  /* 容器查询的锚点：按卡片实际可用宽度隐藏次要列，而不是按视口猜 */
+  container-type: inline-size;
 }
 .rank-item {
   display: grid;
-  grid-template-columns: 22px minmax(0, 1fr) 72px;
-  gap: 10px;
+  grid-template-columns: 22px minmax(140px, 1.2fr) minmax(48px, 1fr) 44px 56px auto;
+  column-gap: 8px;
   align-items: center;
+  padding: 8px 0;
+}
+.rank-item + .rank-item {
+  border-top: 1px solid var(--border);
 }
 .rank-no {
   display: inline-flex;
@@ -396,16 +402,8 @@ onUnmounted(() => clearInterval(timer))
   color: var(--accent-text);
   font-weight: 600;
 }
-.rank-main {
-  min-width: 0;
-}
-.rank-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-}
 .rank-name {
+  min-width: 0;
   font-size: var(--t-sm);
   color: var(--text-1);
   font-weight: 500;
@@ -413,28 +411,26 @@ onUnmounted(() => clearInterval(timer))
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.rank-share {
-  font-size: var(--t-xs);
-  color: var(--text-3);
-}
 .rank-bar {
-  margin-top: 5px;
+  display: block;
   height: 4px;
   border-radius: 3px;
   background: var(--bg-subtle);
   overflow: hidden;
 }
 .rank-bar-fill {
+  display: block;
   height: 100%;
   border-radius: 3px;
   background: var(--accent);
   transition: width 0.4s var(--ease);
 }
-.rank-sub {
-  margin-top: 4px;
-  font-size: 11px;
-  color: var(--text-4);
+.rank-share {
+  font-size: var(--t-xs);
+  color: var(--text-3);
+  text-align: right;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 .rank-val {
   text-align: right;
@@ -442,5 +438,31 @@ onUnmounted(() => clearInterval(timer))
   font-weight: 600;
   color: var(--text-1);
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.rank-meta {
+  font-size: var(--t-xs);
+  color: var(--text-4);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+/* 列宽不足时整列隐藏次要信息，而不是把模型名挤成省略号 */
+@container (max-width: 500px) {
+  .rank-item {
+    grid-template-columns: 22px minmax(0, 1.2fr) minmax(40px, 1fr) 44px 56px;
+  }
+  .rank-meta {
+    display: none;
+  }
+}
+@container (max-width: 420px) {
+  .rank-item {
+    grid-template-columns: 22px minmax(0, 1fr) 36px 56px;
+    column-gap: 6px;
+  }
+  .rank-share {
+    display: none;
+  }
 }
 </style>
