@@ -2,7 +2,7 @@
 import { computed } from 'vue'
 import type { Upstream, UsageTotals } from '@/api/upstreams'
 import { isExpired } from '@/utils/upstreamStatus'
-import { formatInt } from '@/utils/format'
+import { formatCompact, formatInt } from '@/utils/format'
 import { quotaPercent, quotaStatus, type QuotaStatus } from '@/utils/quota'
 import EmptyState from './EmptyState.vue'
 
@@ -27,19 +27,24 @@ interface Quota {
   label: string
   used: number
   limit: number
+  /** 主文案：紧凑 token 单位（与页面其他位置一致），悬停 title 给精确整数 */
   text: string
+  exact: string
 }
 
 function quotas(u: Upstream): Quota[] {
   const t = usageOf(u)
-  const mk = (label: string, used: number | undefined, limit: number): Quota => ({
-    label,
-    used: used ?? 0,
-    limit,
-    text: t
-      ? label + ' ' + formatInt(used ?? 0) + (limit > 0 ? ' / ' + formatInt(limit) : '')
-      : label + ' —',
-  })
+  const mk = (label: string, used: number | undefined, limit: number): Quota => {
+    if (!t) return { label, used: 0, limit, text: label + ' —', exact: label + ' —' }
+    const value = used ?? 0
+    return {
+      label,
+      used: value,
+      limit,
+      text: label + ' ' + formatCompact(value) + (limit > 0 ? ' / ' + formatCompact(limit) : ''),
+      exact: label + ' ' + formatInt(value) + (limit > 0 ? ' / ' + formatInt(limit) : ''),
+    }
+  }
   return [mk('日', t?.daily_tokens, u.daily_token_limit), mk('月', t?.monthly_tokens, u.monthly_token_limit)]
 }
 
@@ -69,11 +74,12 @@ function statusOf(q: Quota): QuotaStatus {
         <div class="up-quotas">
           <div v-for="q in quotas(u)" :key="q.label" class="up-quota">
             <div class="q-row">
-              <span class="q-text mono">{{ q.text }}</span>
+              <span class="q-text mono" :title="q.exact">{{ q.text }}</span>
               <span v-if="q.limit > 0" class="q-pct mono">{{ pct(q) }}%</span>
             </div>
-            <div class="q-track" :class="{ muted: q.limit <= 0 }">
-              <i v-if="q.limit > 0" :class="statusOf(q)" :style="{ width: pct(q) + '%' }"></i>
+            <!-- 没设限额（limit = 0）就不画轨道：空轨道会被误读成 0% 进度 -->
+            <div v-if="q.limit > 0" class="q-track">
+              <i :class="statusOf(q)" :style="{ width: pct(q) + '%' }"></i>
             </div>
           </div>
         </div>
@@ -84,7 +90,7 @@ function statusOf(q: Quota): QuotaStatus {
 
 <style scoped>
 .up-row {
-  padding: 10px 0;
+  padding: 12px 0;
 }
 .up-row + .up-row {
   border-top: 1px solid var(--border);
@@ -99,7 +105,7 @@ function statusOf(q: Quota): QuotaStatus {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 .up-name {
   font-size: var(--t-base);
@@ -115,7 +121,7 @@ function statusOf(q: Quota): QuotaStatus {
 .up-quotas {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 12px;
+  gap: 16px;
 }
 @media (max-width: 640px) {
   .up-quotas {
@@ -127,13 +133,13 @@ function statusOf(q: Quota): QuotaStatus {
   align-items: baseline;
   justify-content: space-between;
   gap: 6px;
-  margin-bottom: 5px;
 }
 .q-pct {
   font-size: var(--t-xs);
   color: var(--text-4);
 }
 .q-track {
+  margin-top: 5px;
   height: 4px;
   border-radius: 3px;
   background: var(--bg-subtle);
@@ -151,12 +157,9 @@ function statusOf(q: Quota): QuotaStatus {
 .q-track i.error {
   background: var(--err);
 }
-.q-track.muted {
-  opacity: 0.55;
-}
 .q-text {
-  font-size: var(--t-xs);
-  color: var(--text-3);
+  font-size: var(--t-sm);
+  color: var(--text-2);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

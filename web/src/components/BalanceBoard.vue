@@ -87,14 +87,9 @@ function statusOf(w: QuotaWindowView): QuotaStatus {
               <span class="w-text mono">
                 {{ w.label }} 已用 {{ w.percent }}%<span v-if="w.reset" class="w-reset">（{{ w.reset }} 重置）</span>
               </span>
-              <n-progress
-                type="line"
-                :percentage="pctOf(w)"
-                :status="statusOf(w)"
-                :height="4"
-                :show-indicator="false"
-                border-radius="2px"
-              />
+              <div class="w-track">
+                <i :class="statusOf(w)" :style="{ width: pctOf(w) + '%' }"></i>
+              </div>
             </template>
           </div>
           <div v-if="r.view.extraUsage" class="w-text mono bal-wallet">{{ extraUsageText(r.view.extraUsage) }}</div>
@@ -158,6 +153,25 @@ function statusOf(w: QuotaWindowView): QuotaStatus {
 }
 .dim .w-text {
   color: var(--text-4);
+}
+/* 与「上游用量与配额」共用同一种 4px 轨道与状态色，两张卡的进度条看起来是一套 */
+.w-track {
+  height: 4px;
+  border-radius: 3px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+.w-track i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--ok);
+}
+.w-track i.warning {
+  background: var(--warn);
+}
+.w-track i.error {
+  background: var(--err);
 }
 .w-reset,
 .w-missing {
