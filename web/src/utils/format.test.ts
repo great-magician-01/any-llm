@@ -8,7 +8,7 @@
  * 时间相关的断言都用「本地构造 → 转 ISO → 再解析」的往返方式，避免绑死运行时时区。
  */
 import { describe, expect, it } from 'vitest'
-import { formatCompact, formatInt, formatMoney, formatPercent, formatSpeed, formatTime, localISO } from './format'
+import { formatCompact, formatDuration, formatInt, formatMoney, formatPercent, formatSpeed, formatTime, localISO } from './format'
 
 describe('formatInt', () => {
   it('千分位分隔并四舍五入到整数', () => {
@@ -79,6 +79,24 @@ describe('formatSpeed', () => {
     expect(formatSpeed(100, 0)).toBe('—')
     expect(formatSpeed(100, -5)).toBe('—')
     expect(formatSpeed(0, 1000)).toBe('—')
+  })
+})
+
+describe('formatDuration', () => {
+  it('按量级选 ms / s / min', () => {
+    expect(formatDuration(1)).toBe('1 ms')
+    expect(formatDuration(320)).toBe('320 ms')
+    expect(formatDuration(999)).toBe('999 ms')
+    expect(formatDuration(1000)).toBe('1.00 s')
+    expect(formatDuration(1500)).toBe('1.50 s')
+    expect(formatDuration(12345)).toBe('12.3 s')
+    expect(formatDuration(120000)).toBe('2.0 min')
+  })
+
+  it('未记录（0 / 负数 / 非有限值）显示占位符', () => {
+    expect(formatDuration(0)).toBe('—')
+    expect(formatDuration(-5)).toBe('—')
+    expect(formatDuration(NaN)).toBe('—')
   })
 })
 

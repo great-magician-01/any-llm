@@ -205,6 +205,11 @@ var schemaTables = []Table{
 			{Name: "error_code", Type: TypeInt, Default: "0", LateAdd: true},
 			{Name: "error_body", Type: TypeLongText, Default: "''", LateAdd: true},
 			{Name: "created_at", Type: TypeTime, Default: "CURRENT_TIMESTAMP"},
+			// 首字耗时（毫秒）：从发起上游调用到模型开始输出（首个内容 token）的耗时。
+			// 0 = 未记录（历史记录，或流在产出首个 token 前就结束/失败）；非流式请求
+			// 首字即完整响应到达，与整次调用耗时一致。声明在列清单末尾：老库靠 LateAdd
+			// ALTER 追加也在末尾，两种库物理列序一致。
+			{Name: "first_token_ms", Type: TypeInt, Default: "0", LateAdd: true},
 		},
 		Idx: []Index{
 			{Name: "idx_usage_created", Columns: []string{"created_at"}},

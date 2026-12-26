@@ -31,6 +31,15 @@ export function formatSpeed(completionTokens: number, durationMs: number): strin
   return ((completionTokens * 1000) / durationMs).toFixed(1)
 }
 
+/** 耗时格式化：<1s 显示整数毫秒，<10s 两位秒，<60s 一位秒，其余分钟；0/无效值视为未记录返回 "—" */
+export function formatDuration(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return '—'
+  if (ms < 1000) return `${Math.max(1, Math.round(ms))} ms`
+  if (ms < 10000) return `${(ms / 1000).toFixed(2)} s`
+  if (ms < 60000) return `${(ms / 1000).toFixed(1)} s`
+  return `${(ms / 60000).toFixed(1)} min`
+}
+
 /** Date -> 本地 RFC3339 "YYYY-MM-DDTHH:mm:ss±HH:MM"（带时区偏移，后端按绝对时刻解析） */
 export function localISO(d: Date): string {
   const p = (x: number) => String(x).padStart(2, '0')
