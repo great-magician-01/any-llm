@@ -171,6 +171,7 @@ type UsageRecord struct {
 	CacheCreationTokens int       `json:"cache_creation_tokens"`
 	ReasoningTokens     int       `json:"reasoning_tokens"`
 	DurationMs          int64     `json:"duration_ms"`
+	FirstTokenMs        int64     `json:"first_token_ms"`
 	Stream              bool      `json:"stream"`
 	Status              string    `json:"status"`
 	ErrorCode           int       `json:"error_code"`
