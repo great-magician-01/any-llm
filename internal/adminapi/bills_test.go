@@ -314,10 +314,14 @@ func TestBillsSummaryCoherentWindow(t *testing.T) {
 func TestBillsListUsesSummaryWindowWhenDateEndpointMissing(t *testing.T) {
 	a, d := setupAPI(t)
 	now := time.Now()
+	// 「未来」账单固定落在下一年：year 桶缺省窗口是 [Y-4, Y+1)（终点为明年
+	// 1 月 1 日零点），用 now+5 天在 12/27 之后会跨年落出窗口，用例在年末
+	// 就会假失败。下一年同一天与当前日期无关，三种窗口都稳定排除它。
+	future := now.AddDate(1, 0, 0)
 	seed := []*store.Bill{
 		{UpstreamID: 1, UpstreamName: "ds", Kind: store.BillKindManual, AmountMicros: 1_000_000, Currency: "CNY", BilledAt: now.AddDate(-2, 0, 0)},
 		{UpstreamID: 1, UpstreamName: "ds", Kind: store.BillKindManual, AmountMicros: 2_000_000, Currency: "CNY", BilledAt: now.Add(-time.Hour)},
-		{UpstreamID: 1, UpstreamName: "ds", Kind: store.BillKindManual, AmountMicros: 4_000_000, Currency: "CNY", BilledAt: now.AddDate(0, 0, 5)},
+		{UpstreamID: 1, UpstreamName: "ds", Kind: store.BillKindManual, AmountMicros: 4_000_000, Currency: "CNY", BilledAt: future},
 	}
 	for _, b := range seed {
 		if err := store.InsertBill(d, b); err != nil {
@@ -332,7 +336,8 @@ func TestBillsListUsesSummaryWindowWhenDateEndpointMissing(t *testing.T) {
 	}{
 		{name: "default day excludes old and future", query: "", want: 1},
 		{name: "from-only ends tomorrow", query: "?from=" + from, want: 1},
-		{name: "bucket year accepted", query: "?bucket=year", want: 3},
+		// year 桶缺省窗口回看 5 年：[Y-4, Y+1)，含两年前那笔、不含下一年那笔。
+		{name: "bucket year accepted", query: "?bucket=year", want: 2},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
