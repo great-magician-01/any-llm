@@ -33,6 +33,7 @@ const FAILED_RECORD: UsageRecord = {
   cache_creation_tokens: 0,
   reasoning_tokens: 0,
   duration_ms: 25,
+  first_token_ms: 15,
   stream: false,
   status: 'error',
   created_at: '2026-10-31T12:00:00+08:00',

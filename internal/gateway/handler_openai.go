@@ -55,7 +55,7 @@ func (g *Gateway) dispatch(w http.ResponseWriter, r *http.Request, inFormat stri
 	irReq, err := decodeInbound(body, inFormat)
 	if err != nil {
 		WriteError(w, 400, inFormat, "failed to decode request: "+err.Error(), "invalid_request_error")
-		g.recordUsage(key, first.Upstream, first.ModelName, inFormat, translate.Usage{}, false, 0, "error", usageFailure{code: 400, body: "failed to decode request: " + err.Error()})
+		g.recordUsage(key, first.Upstream, first.ModelName, inFormat, translate.Usage{}, false, 0, 0, "error", usageFailure{code: 400, body: "failed to decode request: " + err.Error()})
 		return
 	}
 	irReq.Model = first.ModelName
@@ -73,13 +73,13 @@ func (g *Gateway) dispatch(w http.ResponseWriter, r *http.Request, inFormat stri
 			hist, ok, err := g.sessions.Get(pid)
 			if err != nil {
 				WriteError(w, 500, inFormat, "session lookup failed: "+err.Error(), "internal_error")
-				g.recordUsage(key, first.Upstream, first.ModelName, inFormat, translate.Usage{}, false, 0, "error", usageFailure{code: 500, body: "session lookup failed: " + err.Error()})
+				g.recordUsage(key, first.Upstream, first.ModelName, inFormat, translate.Usage{}, false, 0, 0, "error", usageFailure{code: 500, body: "session lookup failed: " + err.Error()})
 				g.newConvCtx(r, key, first.Upstream, first.ModelName, inFormat, reqIRJSON, irReq.Stream, body, convInfo{}).finish("error", translate.Usage{}, nil)
 				return
 			}
 			if !ok {
 				WriteError(w, 400, inFormat, "unknown previous_response_id: "+pid, "invalid_previous_response_id")
-				g.recordUsage(key, first.Upstream, first.ModelName, inFormat, translate.Usage{}, false, 0, "error", usageFailure{code: 400, body: "unknown previous_response_id: " + pid})
+				g.recordUsage(key, first.Upstream, first.ModelName, inFormat, translate.Usage{}, false, 0, 0, "error", usageFailure{code: 400, body: "unknown previous_response_id: " + pid})
 				g.newConvCtx(r, key, first.Upstream, first.ModelName, inFormat, reqIRJSON, irReq.Stream, body, convInfo{}).finish("error", translate.Usage{}, nil)
 				return
 			}
@@ -145,7 +145,7 @@ func (g *Gateway) dispatch(w http.ResponseWriter, r *http.Request, inFormat stri
 				if r.Context().Err() != nil {
 					failure.body = "client disconnected before upstream call returned: " + failure.body
 				}
-				g.recordUsage(key, eu, t.ModelName, inFormat, translate.Usage{}, false, callDur, "error", failure)
+				g.recordUsage(key, eu, t.ModelName, inFormat, translate.Usage{}, false, callDur, 0, "error", failure)
 				rec.finish("error", translate.Usage{}, nil)
 				lastErr = err
 				// 客户端已断开：结果无人消费，后续重试/候选也只会立即失败。
@@ -216,7 +216,7 @@ func (g *Gateway) handleNonStream(w http.ResponseWriter, inFormat string, result
 	if err != nil {
 		WriteError(w, 500, inFormat, "failed to encode response", "internal_error")
 		logger.Error("non-stream encode failed", "in_format", inFormat, "err", err)
-		g.recordUsage(key, u, realModel, inFormat, result.Response.Usage, false, callDur, "error", usageFailure{code: 500, body: "failed to encode response: " + err.Error()})
+		g.recordUsage(key, u, realModel, inFormat, result.Response.Usage, false, callDur, 0, "error", usageFailure{code: 500, body: "failed to encode response: " + err.Error()})
 		rec.finish("error", result.Response.Usage, result.Response)
 		return
 	}
@@ -226,7 +226,8 @@ func (g *Gateway) handleNonStream(w http.ResponseWriter, inFormat string, result
 		g.saveSession(sess, result.Response.Content)
 	}
 	usage := result.Usage()
-	g.recordUsage(key, u, realModel, inFormat, usage, false, callDur, "ok")
+	// 非流式响应整段到达：客户端能看到的「首字」就是完整响应，首字耗时与总耗时一致。
+	g.recordUsage(key, u, realModel, inFormat, usage, false, callDur, callDur, "ok")
 	// 非流式：发给客户端的原始字节就是 out。
 	if rec != nil {
 		rec.tee = &teeWriter{buf: bytes.NewBuffer(out)}
@@ -301,8 +302,12 @@ type streamRun struct {
 	win      *store.AliasTarget
 	winEff   *store.Upstream // 命中候选按入站格式解析后的生效端点（usage/错误透传用）
 	winStart time.Time       // 命中候选的调用开始时刻，作为该次调用的计时起点
-	rec      *convCtx
-	lastErr  error
+	// firstTok/firstTokSet 记录本次流首次产出模型输出相对 winStart 的耗时，
+	// 供请求明细的「首字时间」使用（pump 中只量一次）。
+	firstTok    time.Duration
+	firstTokSet bool
+	rec         *convCtx
+	lastErr     error
 	// clientGone 表示首轮尝试期间客户端断开（上游调用随请求上下文取消），
 	// 请求已按 error 记完档，不再写「全部候选失败」帧。
 	clientGone bool
@@ -334,7 +339,7 @@ func (g *Gateway) handleStream(w http.ResponseWriter, r *http.Request, inFormat 
 	if !ok {
 		WriteError(w, 500, inFormat, "streaming not supported", "internal_error")
 		t := targets[0]
-		g.recordUsage(key, t.Upstream, t.ModelName, inFormat, translate.Usage{}, true, 0, "error", usageFailure{code: 500, body: "streaming not supported"})
+		g.recordUsage(key, t.Upstream, t.ModelName, inFormat, translate.Usage{}, true, 0, 0, "error", usageFailure{code: 500, body: "streaming not supported"})
 		g.newConvCtx(r, key, t.Upstream, t.ModelName, inFormat, reqIRJSON, true, body, conv).finish("error", translate.Usage{}, nil)
 		return
 	}
@@ -478,7 +483,7 @@ func (run *streamRun) firstPhase() {
 			if clientGone {
 				run.release()
 				run.clientGone = true
-				run.g.recordUsage(run.key, eu, t.ModelName, run.inFormat, translate.Usage{}, true, callDur, "error", usageFailure{body: "client disconnected before upstream call returned"})
+				run.g.recordUsage(run.key, eu, t.ModelName, run.inFormat, translate.Usage{}, true, callDur, 0, "error", usageFailure{body: "client disconnected before upstream call returned"})
 				run.rec.finish("error", translate.Usage{}, nil)
 				logger.Info("completion done",
 					"upstream", t.Upstream.Name, "model", t.ModelName, "stream", true,
@@ -494,7 +499,7 @@ func (run *streamRun) firstPhase() {
 				if run.r.Context().Err() != nil {
 					failure.body = "client disconnected before upstream call returned: " + failure.body
 				}
-				run.g.recordUsage(run.key, eu, t.ModelName, run.inFormat, translate.Usage{}, true, callDur, "error", failure)
+				run.g.recordUsage(run.key, eu, t.ModelName, run.inFormat, translate.Usage{}, true, callDur, 0, "error", failure)
 				run.rec.finish("error", translate.Usage{}, nil)
 				// 上游错误与客户端断开可能同时就绪；此时不得再重试或故障转移，
 				// 也不能向已经断开的客户端补写全部失败帧。
@@ -600,7 +605,10 @@ func (run *streamRun) expandFullResponse() bool {
 	}
 	run.flusher.Flush()
 	usage := result.Usage()
-	run.g.recordUsage(run.key, run.winEff, run.win.ModelName, run.inFormat, usage, true, time.Since(run.winStart), "ok")
+	// 上游回的是完整 JSON（用非流式应答流式请求）：整段响应同时到达，
+	// 首字耗时与整次调用耗时一致。
+	dur := time.Since(run.winStart)
+	run.g.recordUsage(run.key, run.winEff, run.win.ModelName, run.inFormat, usage, true, dur, dur, "ok")
 	run.rec.finish("ok", usage, result.Response)
 	logger.Info("completion done",
 		"upstream", run.winEff.Name, "model", run.win.ModelName, "stream", true,
@@ -611,6 +619,22 @@ func (run *streamRun) expandFullResponse() bool {
 		run.g.saveSession(run.sess, result.Response.Content)
 	}
 	return true
+}
+
+// evHasOutput 报告 IR 流事件是否携带模型生成的输出内容（首个 token 的判定）：
+// 文本 / 思考 / 工具入参的增量，或携带实际内容的 content_block_start（工具调用
+// 开始块已带生成的工具名与 ID）。signature_delta、stop、usage、ping、error 等
+// 控制事件不算；推理模型的思考增量算模型开始输出。
+func evHasOutput(ev *translate.StreamEvent) bool {
+	switch ev.Type {
+	case "content_block_start":
+		b := ev.Block
+		return b != nil && (b.Text != "" || b.Thinking != "" || b.ToolUse != nil)
+	case "content_block_delta":
+		d := ev.Delta
+		return d != nil && (d.Text != "" || d.Thinking != "" || d.PartialJSON != "")
+	}
+	return false
 }
 
 // pump 把上游流事件转发给客户端，直到流结束 / 客户端断开 / 上游报错，然后
@@ -637,6 +661,13 @@ func (run *streamRun) pump() {
 		case ev, ok := <-result.Stream:
 			if !ok {
 				goto done
+			}
+			// 首字时间：首个携带模型输出的流事件到达时刻（相对命中候选的调用
+			// 开始）。message_start、空的 content_block_start、ping/usage 等
+			// 元数据事件都不算模型开始输出。
+			if !run.firstTokSet && evHasOutput(ev) {
+				run.firstTok = time.Since(run.winStart)
+				run.firstTokSet = true
 			}
 			// 对话归档：累积原始 IR 事件（不喂下面合成的 content_block_start，
 			// streamRecorder 的 ensureKind 已对缺失 start 做惰性开块）。
@@ -753,7 +784,7 @@ done:
 		logger.Warn("stream ended with error", "upstream", u.Name, "model", realModel, "err", err)
 	}
 	callDur := time.Since(run.winStart)
-	run.g.recordUsage(run.key, u, realModel, run.inFormat, usage, true, callDur, status, failure)
+	run.g.recordUsage(run.key, u, realModel, run.inFormat, usage, true, callDur, run.firstTok, status, failure)
 	// 对话归档：用流累积器还原完整响应（含思维链真签名、工具调用），
 	// clientGonePost / StreamErr 时部分对话以 error 状态如实记录。
 	if run.rec != nil {
@@ -867,8 +898,16 @@ func streamUsageFailure(errType, message string) usageFailure {
 	return usageFailure{body: string(body)}
 }
 
-func (g *Gateway) recordUsage(key *store.ExtKey, u *store.Upstream, realModel, inFormat string, usage translate.Usage, stream bool, dur time.Duration, status string, failure ...usageFailure) {
+// recordUsage 落一条用量明细。dur 是整次调用耗时；firstTok 是首字耗时
+// （尚未产出首个输出 token / 历史调用点为 0）。
+func (g *Gateway) recordUsage(key *store.ExtKey, u *store.Upstream, realModel, inFormat string, usage translate.Usage, stream bool, dur, firstTok time.Duration, status string, failure ...usageFailure) {
 	total := usage.InputTokens + usage.OutputTokens
+	// 真实测量不足 1ms 时向上取整为 1ms：0 固定表示「未记录」，避免把极快
+	// 响应的首字耗时显示成占位符。
+	firstTokMs := firstTok.Milliseconds()
+	if firstTok > 0 && firstTokMs == 0 {
+		firstTokMs = 1
+	}
 	rec := &store.UsageRecord{
 		UpstreamName:        u.Name,
 		Model:               realModel,
@@ -881,6 +920,7 @@ func (g *Gateway) recordUsage(key *store.ExtKey, u *store.Upstream, realModel, i
 		CacheCreationTokens: usage.CacheCreationTokens,
 		ReasoningTokens:     usage.ReasoningTokens,
 		DurationMs:          dur.Milliseconds(),
+		FirstTokenMs:        firstTokMs,
 		Stream:              stream,
 		Status:              status,
 	}

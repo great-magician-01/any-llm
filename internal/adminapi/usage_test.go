@@ -53,6 +53,46 @@ func TestUsageRecords(t *testing.T) {
 	}
 }
 
+// 业务规则：GET /api/admin/usage/records 必须返回 first_token_ms（请求明细
+// 「首字时间」列的数据来源）；0 表示未记录也要原样返回，不能在 JSON 里省略。
+func TestUsageRecordsIncludesFirstTokenMs(t *testing.T) {
+	a, d := setupAPI(t)
+	if err := store.InsertUsage(d, &store.UsageRecord{
+		UpstreamName: "u", Model: "m", InFormat: "openai", UpFormat: "openai",
+		Status: "ok", DurationMs: 1200, FirstTokenMs: 320,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InsertUsage(d, &store.UsageRecord{
+		UpstreamName: "u", Model: "m", InFormat: "openai", UpFormat: "openai", Status: "ok",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	req := httptest.NewRequest("GET", "/api/admin/usage/records", nil)
+	w := httptest.NewRecorder()
+	a.Handler().ServeHTTP(w, req)
+	if w.Code != 200 {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	var resp struct {
+		Data []map[string]any `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Data) != 2 {
+		t.Fatalf("records=%d want 2", len(resp.Data))
+	}
+	// id DESC：先插入的 first_token_ms=320 在后。
+	if got, ok := resp.Data[0]["first_token_ms"]; !ok || got != float64(0) {
+		t.Fatalf("unrecorded row first_token_ms=%v ok=%v want 0", got, ok)
+	}
+	if got := resp.Data[1]["first_token_ms"]; got != float64(320) {
+		t.Fatalf("recorded row first_token_ms=%v want 320", got)
+	}
+}
+
 func TestUsageRecordsIncludesErrorDetails(t *testing.T) {
 	a, d := setupAPI(t)
 	const body = `{"error":{"message":"quota exceeded","type":"insufficient_quota"}}`

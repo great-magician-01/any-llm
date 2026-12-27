@@ -3,7 +3,7 @@ import { ref, computed, onMounted, h } from 'vue'
 import { NTag, NTooltip, useMessage } from 'naive-ui'
 import type { DataTableColumns } from 'naive-ui'
 import { fetchSummary, fetchRecords, fetchDaily, fetchUsageModels, type UsageSummary, type UsageRecord, type UsageDayStat } from '@/api/usage'
-import { formatCompact, formatInt, formatPercent, formatSpeed, formatTime, localISO } from '@/utils/format'
+import { formatCompact, formatDuration, formatInt, formatPercent, formatSpeed, formatTime, localISO } from '@/utils/format'
 import { bucketLabel } from '@/utils/bill'
 import { currentMonthRange } from '@/utils/range'
 import StatCard from '@/components/StatCard.vue'
@@ -309,6 +309,16 @@ const recordColumns: DataTableColumns<UsageRecord> = [
   { title: '输入', key: 'prompt_tokens', width: 86, align: 'right', render: (row) => h('span', { class: 'mono num-nw', style: 'font-size: var(--t-sm)' }, formatInt(row.prompt_tokens)) },
   { title: '输出', key: 'completion_tokens', width: 82, align: 'right', render: (row) => h('span', { class: 'mono num-nw', style: 'font-size: var(--t-sm)' }, formatInt(row.completion_tokens)) },
   { title: 'Token/s', key: 'speed', width: 80, align: 'right', render: (row) => h('span', { class: 'mono num-nw', style: row.duration_ms > 0 && row.completion_tokens > 0 ? 'color: var(--accent-text); font-weight: 600; font-size: var(--t-sm)' : 'color: var(--text-4)' }, formatSpeed(row.completion_tokens, row.duration_ms)) },
+  {
+    title: () => h(NTooltip, null, {
+      trigger: () => h('span', '首字时间'),
+      default: () => h('div', { style: 'max-width: 260px; white-space: normal; line-height: 1.5' }, '发起上游请求到模型开始输出的耗时：流式取首个输出 token 到达，非流式与整次请求耗时一致；未记录时显示 —'),
+    }),
+    key: 'first_token_ms',
+    width: 96,
+    align: 'right',
+    render: (row) => h('span', { class: 'mono num-nw', style: 'font-size: var(--t-sm); color: ' + ((row.first_token_ms ?? 0) > 0 ? 'var(--text-2)' : 'var(--text-4)') }, formatDuration(row.first_token_ms ?? 0)),
+  },
   { title: '缓存命中', key: 'cache_read_tokens', width: 92, align: 'right', render: (row) => h('span', { class: 'mono num-nw', style: 'font-size: var(--t-sm); color: ' + (row.cache_read_tokens > 0 ? 'var(--ok)' : 'var(--text-4)') }, row.cache_read_tokens > 0 ? formatInt(row.cache_read_tokens) : '—') },
   {
     title: '状态',
@@ -513,7 +523,7 @@ onMounted(loadAll)
           :columns="recordColumns"
           :data="records"
           :loading="loading"
-          :scroll-x="1100"
+          :scroll-x="1200"
           remote
           :pagination="{ page: page, pageSize, itemCount: total, onChange: (p: number) => { page = p; loadRecords() } }"
         >

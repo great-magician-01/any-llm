@@ -22,6 +22,7 @@ func TestInsertUsageAndSummary(t *testing.T) {
 		CompletionTokens: 5,
 		TotalTokens:      15,
 		DurationMs:       500,
+		FirstTokenMs:     120,
 		Stream:           false,
 		Status:           "ok",
 	}
@@ -35,6 +36,7 @@ func TestInsertUsageAndSummary(t *testing.T) {
 	rec.CompletionTokens = 10
 	rec.TotalTokens = 30
 	rec.DurationMs = 0
+	rec.FirstTokenMs = 0
 	InsertUsage(d, rec)
 
 	// summary by model
@@ -74,6 +76,12 @@ func TestInsertUsageAndSummary(t *testing.T) {
 			if r.DurationMs != 500 {
 				t.Fatalf("listed duration_ms=%d want 500", r.DurationMs)
 			}
+			if r.FirstTokenMs != 120 {
+				t.Fatalf("listed first_token_ms=%d want 120", r.FirstTokenMs)
+			}
+		}
+		if r.Model == "gpt-4o-mini" && r.FirstTokenMs != 0 {
+			t.Fatalf("listed first_token_ms=%d want 0", r.FirstTokenMs)
 		}
 	}
 	if !sawTimed {
