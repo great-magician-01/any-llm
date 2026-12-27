@@ -37,7 +37,7 @@ func failUpstreamServer(t *testing.T, status int) *httptest.Server {
 func setupAliasGateway(t *testing.T) (*Gateway, *store.ExtKey) {
 	t.Helper()
 	g, d := setupGateway(t)
-	k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 	return g, k
 }
@@ -75,7 +75,86 @@ func TestAliasRouting(t *testing.T) {
 	}
 }
 
-// 非流式故障转移：首选候选 500，自动切到第二候选成功；每次尝试各记一条 usage。
+// 多配置：网关只解析 active_profile 的绑定；一键切换后下一个请求立即走新配置
+// （缓存由 store 写路径逐出，无需重启/TTL）。
+func TestAliasActiveProfileRoutingAndSwitch(t *testing.T) {
+	peak := okUpstreamServer(t, "from-peak")
+	valley := okUpstreamServer(t, "from-valley")
+	g, k := setupAliasGateway(t)
+	d := g.db
+	uid1, _ := store.CreateUpstream(d, &store.Upstream{Name: "peak", BaseURL: peak.URL, APIKey: "sk", Format: "openai"})
+	uid2, _ := store.CreateUpstream(d, &store.Upstream{Name: "valley", BaseURL: valley.URL, APIKey: "sk", Format: "openai"})
+	id, err := store.CreateAlias(d, &store.ModelAlias{Name: "fixed", ActiveProfile: "峰期", Bindings: []store.AliasBinding{
+		{UpstreamID: uid1, ModelName: "peak-model", Profile: "峰期"},
+		{UpstreamID: uid2, ModelName: "valley-model", Profile: "谷期"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	w := aliasRequest(t, g, k.Key, `{"model":"fixed","messages":[{"role":"user","content":"hi"}]}`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "from-peak") {
+		t.Fatalf("peak: status=%d body=%s", w.Code, w.Body.String())
+	}
+
+	if err := store.SetAliasActiveProfile(d, id, "谷期"); err != nil {
+		t.Fatal(err)
+	}
+	w = aliasRequest(t, g, k.Key, `{"model":"fixed","messages":[{"role":"user","content":"hi"}]}`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "from-valley") {
+		t.Fatalf("valley: status=%d body=%s", w.Code, w.Body.String())
+	}
+
+	// usage 记录的是实际被调用的上游模型
+	records, total, _ := store.UsageRecordsList(d, 1, 10, "")
+	if total != 2 {
+		t.Fatalf("usage records=%d want 2", total)
+	}
+	models := map[string]bool{}
+	for _, r := range records {
+		models[r.Model] = true
+	}
+	if !models["peak-model"] || !models["valley-model"] {
+		t.Fatalf("usage models=%+v", models)
+	}
+}
+
+// 当前生效配置的绑定全部不可用 → 404（不回落到另一套配置）；切到另一套后恢复。
+func TestAliasActiveProfileNoFallback(t *testing.T) {
+	peak := okUpstreamServer(t, "from-peak")
+	valley := okUpstreamServer(t, "from-valley")
+	g, k := setupAliasGateway(t)
+	d := g.db
+	uid1, _ := store.CreateUpstream(d, &store.Upstream{Name: "peak", BaseURL: peak.URL, APIKey: "sk", Format: "openai"})
+	uid2, _ := store.CreateUpstream(d, &store.Upstream{Name: "valley", BaseURL: valley.URL, APIKey: "sk", Format: "openai"})
+	id, err := store.CreateAlias(d, &store.ModelAlias{Name: "fixed", ActiveProfile: "峰期", Bindings: []store.AliasBinding{
+		{UpstreamID: uid1, ModelName: "peak-model", Profile: "峰期"},
+		{UpstreamID: uid2, ModelName: "valley-model", Profile: "谷期"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	u1, _ := store.GetUpstreamByID(d, uid1)
+	u1.Enabled = false
+	if err := store.UpdateUpstream(d, u1); err != nil {
+		t.Fatal(err)
+	}
+
+	w := aliasRequest(t, g, k.Key, `{"model":"fixed","messages":[{"role":"user","content":"hi"}]}`)
+	if w.Code != 404 || strings.Contains(w.Body.String(), "from-valley") {
+		t.Fatalf("must not fall back to another profile: status=%d body=%s", w.Code, w.Body.String())
+	}
+
+	if err := store.SetAliasActiveProfile(d, id, "谷期"); err != nil {
+		t.Fatal(err)
+	}
+	w = aliasRequest(t, g, k.Key, `{"model":"fixed","messages":[{"role":"user","content":"hi"}]}`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "from-valley") {
+		t.Fatalf("after switch: status=%d body=%s", w.Code, w.Body.String())
+	}
+}
+
+// 非流式故障转移：首选候选 500 先重试 2 次，耗尽后切到第二候选；每次尝试各记一条 usage。
 func TestAliasFailoverNonStream(t *testing.T) {
 	bad := failUpstreamServer(t, 500)
 	good := okUpstreamServer(t, "from-second")
@@ -96,8 +175,8 @@ func TestAliasFailoverNonStream(t *testing.T) {
 		t.Fatalf("body=%s", w.Body.String())
 	}
 	records, total, _ := store.UsageRecordsList(d, 1, 10, "")
-	if total != 2 {
-		t.Fatalf("usage records=%d want 2 (error+ok)", total)
+	if total != 4 {
+		t.Fatalf("usage records=%d want 4 (3 error+ok)", total)
 	}
 	var errRec, okRec int
 	for _, r := range records {
@@ -108,12 +187,12 @@ func TestAliasFailoverNonStream(t *testing.T) {
 			okRec++
 		}
 	}
-	if errRec != 1 || okRec != 1 {
+	if errRec != 3 || okRec != 1 {
 		t.Fatalf("records=%+v", records)
 	}
 }
 
-// 流式故障转移：头部 flush 后首选候选失败，客户端透明地收到第二候选的流。
+// 流式故障转移：首选候选失败并重试 2 次后，客户端透明地收到第二候选的流。
 func TestAliasFailoverStream(t *testing.T) {
 	bad := failUpstreamServer(t, 500)
 	good := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -153,15 +232,16 @@ func TestAliasFailoverStream(t *testing.T) {
 		t.Fatalf("stream contains error frame: %s", w.Body.String())
 	}
 	_, total, _ := store.UsageRecordsList(d, 1, 10, "")
-	if total != 2 {
-		t.Fatalf("usage records=%d want 2", total)
+	if total != 4 {
+		t.Fatalf("usage records=%d want 4", total)
 	}
 }
 
-// 全部候选失败：按最后一个错误映射回客户端格式。
+// 全部候选失败：按最后一个错误映射回客户端格式。后续请求可以冷却并跳过
+// 前面的候选，但最后一个候选仍必须实际调用，不能改回合成的 cooldown 错误。
 func TestAliasAllCandidatesFail(t *testing.T) {
-	bad1 := failUpstreamServer(t, 500)
-	bad2 := failUpstreamServer(t, 429)
+	bad1, bad1Hits := countingFailServer(t, 500)
+	bad2, bad2Hits := countingFailServer(t, 429)
 	g, k := setupAliasGateway(t)
 	d := g.db
 	uid1, _ := store.CreateUpstream(d, &store.Upstream{Name: "bad1", BaseURL: bad1.URL, APIKey: "sk", Format: "openai"})
@@ -171,13 +251,20 @@ func TestAliasAllCandidatesFail(t *testing.T) {
 		{UpstreamID: uid2, ModelName: "m2"},
 	}})
 
-	w := aliasRequest(t, g, k.Key, `{"model":"fixed","messages":[{"role":"user","content":"hi"}]}`)
-	if w.Code != 429 {
-		t.Fatalf("status=%d want 429 (last candidate), body=%s", w.Code, w.Body.String())
+	body := `{"model":"fixed","messages":[{"role":"user","content":"hi"}]}`
+	for i := 1; i <= 2; i++ {
+		w := aliasRequest(t, g, k.Key, body)
+		if w.Code != 429 || !strings.Contains(w.Body.String(), "boom") || strings.Contains(w.Body.String(), "failure cooldown") {
+			t.Fatalf("request %d status=%d want last candidate's original 429, body=%s", i, w.Code, w.Body.String())
+		}
 	}
+	if bad1Hits.Load() != 3 || bad2Hits.Load() != 6 {
+		t.Fatalf("upstream hits=(%d, %d), want (3, 6): first retries then cools down, last retries on every request", bad1Hits.Load(), bad2Hits.Load())
+	}
+	// 第一次两候选各 3 条 error；第二次首选冷却跳过，末尾再记 3 条。
 	_, total, _ := store.UsageRecordsList(d, 1, 10, "")
-	if total != 2 {
-		t.Fatalf("usage records=%d want 2", total)
+	if total != 9 {
+		t.Fatalf("usage records=%d want 9 (3+3, then final candidate 3)", total)
 	}
 }
 
@@ -281,7 +368,7 @@ func TestModelsEndpointIncludesAliases(t *testing.T) {
 	store.CreateAlias(d, &store.ModelAlias{Name: "fixed-gpt", Bindings: []store.AliasBinding{{UpstreamID: uid, ModelName: "gpt-4o"}}})
 	// 无可用绑定的别名不出现
 	store.CreateAlias(d, &store.ModelAlias{Name: "empty-alias", Bindings: nil})
-	k, _ := store.CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "l", "", 0, 0, 0, nil)
 
 	req := httptest.NewRequest("GET", "/v1/models", nil)
 	req.Header.Set("Authorization", "Bearer "+k.Key)

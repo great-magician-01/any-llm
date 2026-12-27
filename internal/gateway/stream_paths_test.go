@@ -161,7 +161,7 @@ func spAssertKeepalive(t *testing.T, tc spKeepaliveCase) {
 	g, d := setupGateway(t)
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "slow", BaseURL: slow.URL, APIKey: "sk", Format: "openai"})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "m"})
-	k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 
 	req := httptest.NewRequest("POST", tc.path, strings.NewReader(tc.body))
@@ -303,7 +303,7 @@ func TestStreamSynthesizesMissingContentBlockStart(t *testing.T) {
 		g, d := setupGateway(t)
 		uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "ant", BaseURL: srv.URL, APIKey: "sk-ant", Format: "anthropic"})
 		store.AddModel(d, uid, store.UpstreamModel{ModelName: "claude-x"})
-		k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+		k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 		g.client = upstream.NewClient(http.DefaultClient)
 
 		req := httptest.NewRequest("POST", "/v1/messages", strings.NewReader(`{"model":"ant/claude-x","max_tokens":50,"messages":[{"role":"user","content":"hi"}],"stream":true}`))
@@ -375,7 +375,7 @@ func TestStreamSynthesizesMissingContentBlockStart(t *testing.T) {
 		g, d := setupGateway(t)
 		uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: srv.URL, APIKey: "sk", Format: "openai"})
 		store.AddModel(d, uid, store.UpstreamModel{ModelName: "m"})
-		k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+		k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 		g.client = upstream.NewClient(http.DefaultClient)
 
 		req := httptest.NewRequest("POST", "/v1/messages", strings.NewReader(`{"model":"oai/m","max_tokens":50,"messages":[{"role":"user","content":"hi"}],"stream":true}`))
@@ -431,7 +431,7 @@ func TestStreamSynthesizesMissingContentBlockStart(t *testing.T) {
 // 空流（SDK 会把它当成「上游正常返回了空内容」，既不重试也不报错）。
 // openai 出站：data: {"error":{"message","type"}}；anthropic/responses 出站：
 // event: error + {"type":"error","error":{...}}。
-// 每个候选各记一条 usage，status=error，stream=true。
+// 每个候选首次调用加 2 次重试各记一条 usage，status=error，stream=true。
 func TestStreamAllCandidatesFailWritesInbandErrorFrame(t *testing.T) {
 	cases := []struct {
 		name        string
@@ -517,8 +517,8 @@ func TestStreamAllCandidatesFailWritesInbandErrorFrame(t *testing.T) {
 			}
 
 			records, total, _ := store.UsageRecordsList(d, 1, 10, "")
-			if total != 2 {
-				t.Fatalf("usage records=%d want 2 (one per attempted candidate)", total)
+			if total != 6 {
+				t.Fatalf("usage records=%d want 6 (three attempts per candidate)", total)
 			}
 			seen := map[string]bool{}
 			for _, r := range records {
@@ -573,7 +573,7 @@ func TestStreamMidStreamUpstreamErrorIsNotSwallowed(t *testing.T) {
 			g, d := setupGateway(t)
 			uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "rsp", BaseURL: srv.URL, APIKey: "sk", Format: "responses"})
 			store.AddModel(d, uid, store.UpstreamModel{ModelName: "m"})
-			k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+			k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 			g.client = upstream.NewClient(http.DefaultClient)
 
 			req := httptest.NewRequest("POST", tc.path, strings.NewReader(tc.body))
@@ -610,6 +610,10 @@ func TestStreamMidStreamUpstreamErrorIsNotSwallowed(t *testing.T) {
 			}
 			if records[0].Status != "error" || !records[0].Stream {
 				t.Fatalf("record=%+v want status=error stream=true (mid-stream upstream error must not be recorded as ok)", records[0])
+			}
+			if records[0].ErrorCode != 0 || !strings.Contains(records[0].ErrorBody, "upstream overloaded") ||
+				!strings.Contains(records[0].ErrorBody, "server_error") {
+				t.Fatalf("mid-stream failure details=(%d, %q), want parsed error payload", records[0].ErrorCode, records[0].ErrorBody)
 			}
 		})
 	}
@@ -787,7 +791,7 @@ func TestStreamMidStreamErrorDetailPassThrough(t *testing.T) {
 		g, d := setupGateway(t)
 		uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "ant", BaseURL: srv.URL, APIKey: "sk", Format: "anthropic"})
 		store.AddModel(d, uid, store.UpstreamModel{ModelName: "m"})
-		k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+		k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 		g.client = upstream.NewClient(http.DefaultClient)
 
 		req := httptest.NewRequest("POST", "/v1/messages",
@@ -816,7 +820,7 @@ func TestStreamMidStreamErrorDetailPassThrough(t *testing.T) {
 		g, d := setupGateway(t)
 		uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "rsp", BaseURL: srv.URL, APIKey: "sk", Format: "responses"})
 		store.AddModel(d, uid, store.UpstreamModel{ModelName: "m"})
-		k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+		k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 		g.client = upstream.NewClient(http.DefaultClient)
 
 		req := httptest.NewRequest("POST", "/v1/responses",

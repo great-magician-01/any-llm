@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { buildCalendarGrid, levelFor } from './calendar'
+import { buildCalendarGrid, filterMonthLabels, levelFor, summarizeCalendar, type CalendarCell } from './calendar'
 
 describe('levelFor', () => {
   it('无用量或窗口全零时为 0', () => {
@@ -60,5 +60,70 @@ describe('buildCalendarGrid', () => {
     expect(texts).toContain('9月')
     expect(texts).not.toContain('13月')
     expect(g.monthLabels[g.monthLabels.length - 1].text).toBe('9月')
+  })
+})
+
+describe('filterMonthLabels', () => {
+  it('前导残月与下一标签只隔 1 列时丢掉前导标签', () => {
+    const labels = [
+      { col: 0, text: '12月' },
+      { col: 1, text: '1月' },
+      { col: 5, text: '2月' },
+    ]
+    expect(filterMonthLabels(labels)).toEqual([
+      { col: 1, text: '1月' },
+      { col: 5, text: '2月' },
+    ])
+  })
+
+  it('前导标签与下一标签隔 2 列及以上时保留', () => {
+    const labels = [
+      { col: 0, text: '9月' },
+      { col: 2, text: '10月' },
+    ]
+    expect(filterMonthLabels(labels)).toEqual(labels)
+  })
+
+  it('空数组与单标签原样返回', () => {
+    expect(filterMonthLabels([])).toEqual([])
+    const one = [{ col: 0, text: '12月' }]
+    expect(filterMonthLabels(one)).toEqual(one)
+  })
+})
+
+describe('summarizeCalendar', () => {
+  const cell = (date: string, tokens: number): CalendarCell => ({
+    date, col: 0, row: 0, tokens, requests: tokens > 0 ? 1 : 0, errors: 0, level: tokens > 0 ? 1 : 0,
+  })
+
+  it('空窗口返回全零', () => {
+    expect(summarizeCalendar([])).toEqual({
+      activeDays: 0, totalDays: 0, peakTokens: 0, peakDate: '', longestStreak: 0, dailyAvg: 0,
+    })
+  })
+
+  it('统计活跃天数、单日峰值与日期、最长连续与日均（含 0 值日）', () => {
+    const cells = [
+      cell('2026-09-01', 10),
+      cell('2026-09-02', 30),
+      cell('2026-09-03', 0),
+      cell('2026-09-04', 20),
+      cell('2026-09-05', 20),
+      cell('2026-09-06', 50),
+      cell('2026-09-07', 0),
+    ]
+    const s = summarizeCalendar(cells)
+    expect(s.activeDays).toBe(5)
+    expect(s.totalDays).toBe(7)
+    expect(s.peakTokens).toBe(50)
+    expect(s.peakDate).toBe('2026-09-06')
+    expect(s.longestStreak).toBe(3)
+    expect(s.dailyAvg).toBeCloseTo(130 / 7, 6)
+  })
+
+  it('并列峰值取先出现的一天', () => {
+    const s = summarizeCalendar([cell('2026-09-01', 50), cell('2026-09-02', 50)])
+    expect(s.peakDate).toBe('2026-09-01')
+    expect(s.longestStreak).toBe(2)
   })
 })

@@ -21,10 +21,25 @@ type Gateway struct {
 	sessions *SessionStore
 	conc     *concManager
 	fail     *failureCache
+	rpm      *rpmLimiter
+
+	// retryDelays 是候选级退避序列；测试可替换为零值切片以免真实等待。
+	retryDelays []time.Duration
 }
 
 func New(sqlDB *sql.DB, writer *db.Writer, client *upstream.Client) *Gateway {
-	return &Gateway{db: sqlDB, writer: writer, client: client, sessions: NewSessionStore(sqlDB, writer, sessionTTL), conc: newConcManager(), fail: newFailureCache()}
+	return &Gateway{
+		db: sqlDB, writer: writer, client: client,
+		sessions: NewSessionStore(sqlDB, writer, sessionTTL),
+		conc:     newConcManager(), fail: newFailureCache(), rpm: newRPMLimiter(),
+		retryDelays: append([]time.Duration(nil), defaultRetryDelays[:]...),
+	}
+}
+
+// RuntimeMetrics 给管理端提供当前进程的并发占用与候选冷却快照。now 由调用方
+// 传入，让历史聚合和冷却剩余时间共用同一个观察时刻。
+func (g *Gateway) RuntimeMetrics(now time.Time) store.RuntimeMetrics {
+	return store.RuntimeMetrics{Upstreams: g.conc.snapshot(), Cooldowns: g.fail.snapshot(now)}
 }
 
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
@@ -77,6 +92,9 @@ func (g *Gateway) handleModels(w http.ResponseWriter, r *http.Request) {
 	if k == nil {
 		return
 	}
+	if g.writeRPMError(w, "openai", k) {
+		return
+	}
 
 	upstreams, err := store.ListUpstreams(g.db, nil)
 	if err != nil {
@@ -127,6 +145,11 @@ func (g *Gateway) handleModels(w http.ResponseWriter, r *http.Request) {
 		for _, a := range aliases {
 			hasUsable := false
 			for _, b := range a.Bindings {
+				// 只算当前生效配置（active_profile）的绑定：其它配置的绑定
+				// 此刻不会被网关解析，不能据此把别名列为可用。
+				if b.Profile != a.ActiveProfile {
+					continue
+				}
 				// 绑定指向的上游仍活跃、启用且未过期
 				if b.UpstreamName != "" && b.UpstreamEnabled && !expiredByID[b.UpstreamID] {
 					hasUsable = true
@@ -152,6 +175,11 @@ func (g *Gateway) handleModels(w http.ResponseWriter, r *http.Request) {
 func (g *Gateway) handleCompletion(w http.ResponseWriter, r *http.Request, inFormat string) {
 	k := g.authenticate(w, r, inFormat)
 	if k == nil {
+		return
+	}
+	// RPM 限速在鉴权之后、读体/解析/派发之前：被拒的请求不打上游、不记
+	// usage，也不消耗任何上游并发槽。
+	if g.writeRPMError(w, inFormat, k) {
 		return
 	}
 
@@ -291,6 +319,18 @@ func (g *Gateway) writeLimitError(w http.ResponseWriter, inFormat string, k *sto
 	}
 	logger.Error("gateway: check token limits DB error", "key_id", k.ID, "upstream", upstreamName, "err", err)
 	WriteError(w, 500, inFormat, "failed to check token limits: "+err.Error(), "internal_error")
+	return true
+}
+
+// writeRPMError 按 key 的每分钟请求数上限判定：放行返回 false；超限写 429
+// 并返回 true。0 = 不限（limiter 内部短路）。鉴权通过的每个 /v1 请求都计数
+// （/v1/models 与完成端点同口径）。
+func (g *Gateway) writeRPMError(w http.ResponseWriter, inFormat string, k *store.ExtKey) bool {
+	if g.rpm.allow(k, time.Now()) {
+		return false
+	}
+	logger.Info("rpm limit exceeded", "key_id", k.ID, "key_label", k.Label, "rpm_limit", k.RPMLimit)
+	WriteError(w, 429, inFormat, "requests per minute limit exceeded for API key", "rate_limit_error")
 	return true
 }
 

@@ -346,6 +346,10 @@ func TestCallBiz_TimeoutAndCancelReturnPromptly(t *testing.T) {
 		if !strings.Contains(err.Error(), "call upstream") {
 			t.Fatalf("error = %v, want wrapped 'call upstream'", err)
 		}
+		var transportErr *TransportError
+		if !errors.As(err, &transportErr) {
+			t.Fatalf("error = %T %v, want TransportError in chain", err, err)
+		}
 		bizWaitGoroutines(t, base)
 	})
 
@@ -361,6 +365,10 @@ func TestCallBiz_TimeoutAndCancelReturnPromptly(t *testing.T) {
 		}
 		if !errors.Is(err, context.Canceled) {
 			t.Fatalf("error = %v, want context.Canceled in chain", err)
+		}
+		var transportErr *TransportError
+		if !errors.As(err, &transportErr) {
+			t.Fatalf("error = %T %v, want TransportError preserving cancellation", err, err)
 		}
 		if d := time.Since(start); d > 5*time.Second {
 			t.Fatalf("cancelled ctx not honored, took %v", d)

@@ -166,6 +166,9 @@ var schemaTables = []Table{
 			{Name: "enabled", Type: TypeInt, Default: "1", LateAdd: true},
 			{Name: "daily_token_limit", Type: TypeInt, Default: "0", LateAdd: true},
 			{Name: "monthly_token_limit", Type: TypeInt, Default: "0", LateAdd: true},
+			// 每分钟请求数上限：0 = 不限。纯内存滑动窗口执行（见 gateway/ratelimit.go），
+			// 不落 usage_records——被拒的请求不消耗上游也不产生用量。
+			{Name: "rpm_limit", Type: TypeInt, Default: "0", LateAdd: true},
 			// 按 key 的模型白名单：'' = 不限；否则 JSON 数组文本（对外模型名）
 			{Name: "allowed_models", Type: TypeText, Default: "''", LateAdd: true},
 			{Name: "created_at", Type: TypeTime, Default: "CURRENT_TIMESTAMP"},
@@ -196,17 +199,69 @@ var schemaTables = []Table{
 			{Name: "duration_ms", Type: TypeInt, Default: "0", LateAdd: true},
 			{Name: "stream", Type: TypeInt, Default: "0"},
 			{Name: "status", Type: TypeText, Len: 32, Default: "'ok'"},
+			// 失败详情仅用于请求明细诊断：HTTP 失败存上游状态码与原始报文；
+			// 网络错误、客户端主动停止和流内错误没有 HTTP 状态码，error_code 为 0，
+			// error_body 仍保存可读原因。成功记录保持 0 / 空串。
+			{Name: "error_code", Type: TypeInt, Default: "0", LateAdd: true},
+			{Name: "error_body", Type: TypeLongText, Default: "''", LateAdd: true},
 			{Name: "created_at", Type: TypeTime, Default: "CURRENT_TIMESTAMP"},
+			// 首字耗时（毫秒）：从发起上游调用到模型开始输出（首个内容 token）的耗时。
+			// 0 = 未记录（历史记录，或流在产出首个 token 前就结束/失败）；非流式请求
+			// 首字即完整响应到达，与整次调用耗时一致。声明在列清单末尾：老库靠 LateAdd
+			// ALTER 追加也在末尾，两种库物理列序一致。
+			{Name: "first_token_ms", Type: TypeInt, Default: "0", LateAdd: true},
 		},
 		Idx: []Index{
 			{Name: "idx_usage_created", Columns: []string{"created_at"}},
 			{Name: "idx_usage_ext_key", Columns: []string{"ext_key_id"}},
 			{Name: "idx_usage_upstream", Columns: []string{"upstream_id"}},
+			// 日/月配额与概览都按“主体 + 时间范围”过滤；等值列在前，
+			// 让单日/单月窗口直接走组合索引范围扫描。
+			{Name: "idx_usage_ext_key_created", Columns: []string{"ext_key_id", "created_at"}},
+			{Name: "idx_usage_upstream_created", Columns: []string{"upstream_id", "created_at"}},
 			// 请求明细按模型筛选（GET /api/admin/usage/records?model=，COUNT 与
 			// 列表共用）：组合 id DESC 让「某模型的最新 N 条」沿索引免排序直接取，
 			// 与 idx_balance_snapshots_upstream 同款。model 有 Len(512)（MySQL 渲染
 			// 成 VARCHAR），utf8mb4 下键长 2048+8 字节，低于 InnoDB 3072 上限。
 			{Name: "idx_usage_model", Columns: []string{"model", "id DESC"}},
+		},
+	},
+	{
+		// usage_daily_rollups 是 usage_records 的日汇总：每个本地日 × 模型 × 上游一行，
+		// InsertUsage 在同一事务里累加（见 store.addUsageDailyRollup），升级时由
+		// migrateUsageDailyRollup 从存量明细回填一次。首页概览与每日统计都读这张表，
+		// 不再每次请求扫全量 usage_records；usage_records 只追加不删除/更新，两者口径
+		// 保持一致（若将来给明细加清理/归档，必须同步扣减本表）。
+		//
+		// day 存本地日 "YYYY-MM-DD" 文本（与 db.DayBucketExpr 的产出同格式），日/月
+		// 窗口过滤直接按文本比较，跨方言无日期函数差异。upstream_id 用 0 作「无上游」
+		// 哨兵：usage_records.upstream_id 可空，而 NULL 不参与唯一索引去重，会让同一
+		// (day, model) 的无上游记录各占一行。
+		//
+		// 计数/求和列一律 BIGINT：单行明细是 int，但按日累加后 token 总量可能超过
+		// int32（PG INTEGER / MySQL INT 上限约 21 亿）。唯一键
+		// (day 10 + model 512 + upstream_id) 在 utf8mb4 下约 2096 字节，低于 3072。
+		Name: "usage_daily_rollups",
+		Cols: []Column{
+			{Name: "id", Type: TypeBigInt, AutoID: true},
+			{Name: "day", Type: TypeText, Len: 10},
+			{Name: "model", Type: TypeText, Len: 512},
+			{Name: "upstream_id", Type: TypeBigInt, Default: "0"},
+			{Name: "request_count", Type: TypeBigInt, Default: "0"},
+			{Name: "total_tokens", Type: TypeBigInt, Default: "0"},
+			{Name: "prompt_tokens", Type: TypeBigInt, Default: "0"},
+			{Name: "completion_tokens", Type: TypeBigInt, Default: "0"},
+			{Name: "cache_read_tokens", Type: TypeBigInt, Default: "0"},
+			{Name: "cache_creation_tokens", Type: TypeBigInt, Default: "0"},
+			{Name: "reasoning_tokens", Type: TypeBigInt, Default: "0"},
+			{Name: "ok_count", Type: TypeBigInt, Default: "0"},
+			{Name: "error_count", Type: TypeBigInt, Default: "0"},
+		},
+		Idx: []Index{
+			// InsertUsage 的 ON CONFLICT / ON DUPLICATE KEY 冲突目标，也是日/月窗口
+			// 按 day 范围扫描的入口（day 列在前）。普通唯一索引（Where 为空），
+			// PG/SQLite 走 migratePartialUniqueIndexes 建，MySQL 内联在 CREATE TABLE。
+			{Name: "idx_usage_daily_rollups_key", Columns: []string{"day", "model", "upstream_id"}, Unique: true},
 		},
 	},
 	{
@@ -233,6 +288,10 @@ var schemaTables = []Table{
 			{Name: "created_at", Type: TypeTime, Default: "CURRENT_TIMESTAMP"},
 			{Name: "updated_at", Type: TypeTime, Default: "CURRENT_TIMESTAMP"},
 			{Name: "is_active", Type: TypeInt, Default: "1"},
+			// 当前生效的配置名（见 model_alias_bindings.profile）。一个别名可存多套
+			// 命名配置，网关只解析 active_profile 这一套；管理端手动一键切换。
+			// 老库由 LateAdd 补列，默认 'default'，与存量绑定的默认 profile 对齐。
+			{Name: "active_profile", Type: TypeText, Len: 64, Default: "'default'", LateAdd: true},
 		},
 		Idx: []Index{
 			{Name: "idx_model_aliases_name", Columns: []string{"name"}, Unique: true, Where: "is_active = 1"},
@@ -247,6 +306,9 @@ var schemaTables = []Table{
 			{Name: "model_name", Type: TypeText, Len: 255},
 			{Name: "priority", Type: TypeInt, Default: "0"},
 			{Name: "is_active", Type: TypeInt, Default: "1"},
+			// 该绑定所属的配置名。同一别名下按 profile 分组，每组是一条独立的
+			// 故障转移链；priority 仍是整个别名内的全局序号，组内相对顺序即尝试顺序。
+			{Name: "profile", Type: TypeText, Len: 64, Default: "'default'", LateAdd: true},
 		},
 		Idx: []Index{
 			{Name: "idx_alias_bindings_order", Columns: []string{"alias_id", "priority"}, Unique: true, Where: "is_active = 1"},
@@ -264,6 +326,39 @@ var schemaTables = []Table{
 		},
 		Idx: []Index{
 			{Name: "idx_balance_snapshots_upstream", Columns: []string{"upstream_id", "id DESC"}},
+		},
+	},
+	{
+		Name: "bills",
+		Cols: []Column{
+			{Name: "id", Type: TypeBigInt, AutoID: true},
+			{Name: "upstream_id", Type: TypeBigInt},
+			// 冗余存名字（usage_records / balance_snapshots 同款）：上游删了账单
+			// 照常显示历史名称。
+			{Name: "upstream_name", Type: TypeText, Len: 255},
+			// 记账来源：auto = 余额快照联动（厂商余额差额自动入账），manual = 手动记账
+			{Name: "kind", Type: TypeText, Len: 16, Default: "'manual'"},
+			// 金额以 1e-6 币种单位存整数（micros）：SUM 聚合走 SQL 整数精确运算，
+			// 展示时再除回来——避免浮点金额直接入库（balance payload 的金额串
+			// 保持字符串同样的动机）。
+			{Name: "amount_micros", Type: TypeBigInt, Default: "0"},
+			{Name: "currency", Type: TypeText, Len: 16, Default: "'CNY'"},
+			// 账单归属时刻：自动记账 = 快照时刻；手动记账 = 用户选的日期（当日零点）
+			{Name: "billed_at", Type: TypeTime},
+			// 备注（手动记账选填；自动记账留空）
+			{Name: "note", Type: TypeText, Default: "''"},
+			// 自动记账的推导依据（JSON 文本：prev/new 余额、关联快照 id），供审计；
+			// 手动记账为空串。
+			{Name: "detail", Type: TypeText, Default: "''"},
+			{Name: "created_at", Type: TypeTime, Default: "CURRENT_TIMESTAMP"},
+		},
+		Idx: []Index{
+			// 列表默认 ORDER BY billed_at DESC, id DESC：billed_at 只到秒
+			// （TIMESTAMP(0)），手动记账大量落在整点/零点同秒，第二列 id 打破并列。
+			{Name: "idx_bills_billed_at", Columns: []string{"billed_at", "id DESC"}},
+			// 按上游过滤的列表走同一排序：等值前缀 + (billed_at, id) 排序后缀，
+			// 免掉对该上游全部账单的 filesort。
+			{Name: "idx_bills_upstream", Columns: []string{"upstream_id", "billed_at", "id DESC"}},
 		},
 	},
 	{

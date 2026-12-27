@@ -92,3 +92,60 @@ export function buildCalendarGrid(stats: CalendarDayInput[], today = new Date())
 
   return { cells, cols, monthLabels }
 }
+
+/**
+ * 月份标签渲染前的过滤：窗口首列若是一个残月（例如首格落在 12 月），它和下一月的
+ * 标签只隔 1 列，在紧凑步进下会挨在一起；只丢掉这一个前导标签，其余标签间距足够。
+ */
+export function filterMonthLabels(labels: { col: number; text: string }[]): { col: number; text: string }[] {
+  return labels.filter((m, i) => {
+    const next = labels[i + 1]
+    return !(i === 0 && next !== undefined && next.col - m.col < 2)
+  })
+}
+
+export interface CalendarSummary {
+  /** 有用量（tokens > 0）的天数 */
+  activeDays: number
+  /** 窗口内总天数 */
+  totalDays: number
+  /** 单日峰值 token 与日期 "YYYY-MM-DD"（无用量时 peakTokens = 0、peakDate = ''） */
+  peakTokens: number
+  peakDate: string
+  /** 连续有用量的最长天数 */
+  longestStreak: number
+  /** 窗口内日均 token（含 0 值日） */
+  dailyAvg: number
+}
+
+/** 从日历格子（按日期升序）派生「近一年摘要」，概览页热力图右侧用 */
+export function summarizeCalendar(cells: CalendarCell[]): CalendarSummary {
+  let activeDays = 0
+  let totalTokens = 0
+  let peakTokens = 0
+  let peakDate = ''
+  let longestStreak = 0
+  let run = 0
+  for (const c of cells) {
+    totalTokens += c.tokens
+    if (c.tokens > 0) {
+      activeDays++
+      run++
+      if (run > longestStreak) longestStreak = run
+      if (c.tokens > peakTokens) {
+        peakTokens = c.tokens
+        peakDate = c.date
+      }
+    } else {
+      run = 0
+    }
+  }
+  return {
+    activeDays,
+    totalDays: cells.length,
+    peakTokens,
+    peakDate,
+    longestStreak,
+    dailyAvg: cells.length ? totalTokens / cells.length : 0,
+  }
+}

@@ -7,20 +7,20 @@
 ## 特性
 
 - **统一网关**：对外提供 OpenAI（`/v1/chat/completions`）、Anthropic（`/v1/messages`）、Responses（`/v1/responses`）兼容 API，流式与非流式均支持
-- **多上游管理**：通过 Web UI 管理多个模型服务商（OpenAI / Anthropic / Responses 格式），支持自动拉取模型列表、启用/禁用、有效期（到期自动失效，延长即恢复）、备注（选填）与官方/中转标记（默认官方）
+- **多上游管理**：通过 Web UI 管理多个模型服务商（OpenAI / Anthropic / Responses 格式），支持自动拉取模型列表、启用/禁用、有效期（到期自动失效，延长即恢复）、备注（选填）与官方/中转标记（默认官方）；同一上游可挂多个格式的额外端点，入站格式匹配时原生直通、零转换；名称仅要求启用上游间不重复，禁用即释放，可先备好同名替换再切换
 - **协议转换**：请求经过内部 IR 层翻译，三种格式任意互转
-- **模型别名**：固定对外模型名，绑定有序的「上游 + 真实模型」列表，按优先级自动故障转移
+- **模型别名**：固定对外模型名，绑定有序的「上游 + 真实模型」列表，按优先级自动故障转移，上游侧报错的候选自动进入 60 秒冷却；同一别名可存多套命名配置（如峰期 / 谷期 / 节假日），在别名列表页一键切换当前生效配置，切换对全部调用方立即生效
 - **Token 限额**：外部 Key 与上游均可设置日 / 月 Token 配额（0 = 不限），超限返回 429
 - **并发控制**：每个上游可设并发上限（默认 100，0 = 不限），占满的别名候选自动跳过并故障转移，全部占满返回 429
 - **模型权限**：每个外部 Key 可限定可用模型白名单（别名或 `上游/模型`，留空 = 不限），越权请求返回 403，`/v1/models` 按 Key 过滤
-- **API Key 管理**：创建和管理外部 API Key（`all-sk-*` 格式），可单独启用/禁用，一键复制调用示例或客户端配置（opencode / Oh My Pi / Pi agent / dsh / Claude Code），内置各 agent 的接入配置文档（「Agent 配置」抽屉）
+- **API Key 管理**：创建和管理外部 API Key（`sk-all-*` 格式，存量 `all-sk-` 前缀密钥仍可用），可单独启用/禁用，一键复制调用示例或客户端配置（opencode / Oh My Pi / Pi agent / dsh / Claude Code），内置各 agent 的接入配置文档（「Agent 配置」抽屉）
 - **用量统计**：按 Key / 上游 / 模型维度记录 Token 用量与调用耗时（token/s），支持按日汇总图表
-- **对话记录**：自动归档每次调用的完整请求/响应（PostgreSQL / MySQL），应用层按月分表存储（[设计文档](docs/conversation-sharding.md)）
-- **余额快照**：定时抓取厂商余额/额度（DeepSeek 余额、Kimi for Coding 用量、阶跃星辰账户余额——Step Plan 订阅通道除外，其套餐月池与钱包余额相互独立），保留历史趋势
+- **对话记录**：自动归档每次调用的完整请求/响应，支持按请求 / 按会话两种视图浏览，自动识别调用客户端（Claude Code、Codex、Aider 等，未知客户端按「名称/版本」形态自动提取）；PostgreSQL / MySQL 存储，应用层按月分表（[设计文档](docs/conversation-sharding.md)）
+- **余额快照**：定时抓取厂商余额/额度（DeepSeek 余额、Kimi for Coding 额度与加油包余额/本月用量、MiniMax M Plan 额度、阶跃星辰账户余额——Step Plan 订阅通道除外，其套餐月池与钱包余额相互独立），保留历史趋势
 - **配置备份**：上游与别名配置一键导出/导入
 - **灵活存储**：支持 SQLite（默认，纯 Go）、PostgreSQL 和 MySQL 8.0.13+（同为纯 Go 驱动）
 - **单二进制**：Go 后端，内嵌 Vue 前端，零 CGO 依赖运行
-- **双主题界面**：经典与毛玻璃两套界面主题，均支持明 / 暗模式，界面内一键切换
+- **界面主题**：经典与液态玻璃两套界面，五套主题一键切换——深色 / 浅色（默认蓝）+ EVA 系列（初号机紫绿 / 明日香红橙 / 凌波丽蓝黄）。EVA 机体主题是完整换肤：文字色阶、语义色、代码块、阴影、滚动条随机体温染色，并带 NERV 风格六边形蜂窝纹理（背景 / 登录页 / 玻璃噪声）与页头双色警示条纹；默认深浅主题保持原样不参与装饰
 
 ## 快速开始
 
@@ -88,7 +88,7 @@ docker compose up -d
 | `ANY_LLM_SESSION_SECRET_FILE` | `./.session-secret` | 自动生成的会话密钥的保存路径（仅 `ANY_LLM_SESSION_SECRET` 为空时生效） |
 | `ANY_LLM_SESSION_TTL` | `24h` | 管理员会话有效期：Go duration（`24h`、`168h`）或纯小时数（`24`）；`0` = 永不过期。滑动续期：剩余不足一半时自动重新签发，活跃期间不掉线 |
 | `ANY_LLM_BALANCE_INTERVAL` | `10m` | 厂商余额/额度快照轮询间隔：Go duration（`10m`、`30m`）或纯小时数；`0` = 关闭自动抓取（含启动时），管理页手动刷新仍可用 |
-| `ANY_LLM_LOG_FILE` | `./logs/any-llm.log` | 日志基础路径，实际写入 `{dir}/{日期}/{filename}`；留空仅输出到 stdout |
+| `ANY_LLM_LOG_FILE` | `./logs/any-llm.log` | 日志基础路径，实际写入 `{dir}/{日期}/{filename}.log`（无 `.log` 后缀会自动补上；`.log`/`..log` 这类基础名启动即拒绝）；留空仅输出到 stdout |
 | `ANY_LLM_LOG_LEVEL` | `info` | 日志级别：`debug` / `info` / `warn` / `error` |
 | `DB_TYPE` | `sqlite` | 数据库类型：`sqlite` / `postgres` / `mysql`（不区分大小写） |
 | `DB_HOST` | `localhost` | PostgreSQL / MySQL 主机（`DB_TYPE=postgres` 或 `mysql` 时生效） |
@@ -107,11 +107,11 @@ docker compose up -d
 访问 `http://localhost:6718`，使用管理员密码登录：
 
 1. **Dashboard（总览）**：用量统计卡片、本月模型用量 Top、资源与快捷操作
-2. **Upstreams（上游服务）**：添加模型服务商，配置 API 地址、密钥、协议格式，支持自动拉取模型列表、启用/禁用、有效期、日/月 Token 限额与并发上限，以及选填的备注与官方/中转标记；模型可配置上下文/输出长度与多模态标记；DeepSeek / Kimi / 阶跃星辰（按量付费通道）上游自动抓取余额快照；支持配置导出/导入与按启用状态过滤
+2. **Upstreams（上游服务）**：添加模型服务商，配置 API 地址、密钥、协议格式（可附加其他格式的额外端点，匹配入站格式时原生直通），支持自动拉取模型列表、启用/禁用、有效期、日/月 Token 限额与并发上限，以及选填的备注与官方/中转标记；模型可配置上下文/输出长度与多模态标记；DeepSeek / Kimi / MiniMax M Plan / 阶跃星辰（按量付费通道）上游自动抓取余额/额度快照；支持配置导出/导入与按启用状态过滤
 3. **Keys（API 密钥）**：创建和管理外部 API Key，可填写名称与备注，设置日/月 Token 限额与可用模型白名单，一键复制调用示例或客户端配置（opencode / Oh My Pi / Pi agent / dsh / Claude Code），内置客户端接入使用文档与各 agent 接入配置文档（「Agent 配置」抽屉，按选中密钥生成配置预览与一键复制）
-4. **Aliases（模型别名）**：维护固定对外模型名及绑定列表
-5. **Conversations（对话记录）**：查看归档的完整请求/响应与 Token 明细（PostgreSQL / MySQL，SQLite 下显示禁用提示）
-6. **Usage（用量）**：Token 消耗、调用耗时（token/s）与按日汇总图表
+4. **Aliases（模型别名）**：维护固定对外模型名及绑定列表；一个别名可配置多套命名绑定链（如峰期 / 谷期 / 节假日），在列表中一键切换当前生效配置
+5. **Conversations（对话记录）**：按请求查看归档的完整请求/响应与 Token 明细，或按会话聚合查看同一对话的多轮调用（PostgreSQL / MySQL，SQLite 下显示禁用提示）
+6. **Usage（用量）**：Token 消耗、调用耗时（token/s）与按日汇总图表，请求明细支持按模型筛选
 
 ### 调用网关
 
@@ -119,7 +119,7 @@ docker compose up -d
 
 ```bash
 curl http://localhost:6718/v1/chat/completions \
-  -H "Authorization: Bearer all-sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" \
+  -H "Authorization: Bearer sk-all-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" \
   -H "Content-Type: application/json" \
   -d '{
     "model": "my-upstream/gpt-4",
@@ -128,7 +128,7 @@ curl http://localhost:6718/v1/chat/completions \
 ```
 
 - 模型格式为 `上游名称/模型名称`（如 `my-openai/gpt-4`），或任意已配置的**模型别名**（优先于直连路由）
-- API Key 格式：`all-sk-` 前缀 + 32 位字符，通过 `Authorization: Bearer ...` 或 `x-api-key` 头传递
+- API Key 格式：`sk-all-` 前缀 + 32 位字符（历史 `all-sk-` 前缀密钥照常鉴权），通过 `Authorization: Bearer ...` 或 `x-api-key` 头传递
 
 ### 可用端点
 
@@ -172,7 +172,8 @@ internal/
   translate/          # OpenAI / Anthropic / Responses 格式翻译（IR 层）
   upstream/           # 上游 HTTP 客户端与余额快照轮询
 web/                  # Vue 3 前端（Naive UI + Vite）
-  src/themes/classic/ # 经典主题套件（视图 + Layout + theme.ts）
-  src/themes/glass/   # 液态玻璃主题套件（/glass 路由前缀，结构对称）
-  src/components/     # 两套主题共享的组件
+  src/views/          # 页面视图（单套，两套主题皮肤共用）
+  src/themes/classic/ # 经典皮肤（theme.ts）
+  src/themes/glass/   # 液态玻璃皮肤（/glass 路由前缀：GlassShell + glass.css + theme.ts）
+  src/components/     # 共享组件
 ```

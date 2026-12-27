@@ -10,12 +10,11 @@ client.interceptors.response.use(
   (r) => r,
   (err) => {
     if (err.response?.status === 401) {
-      // 玻璃套件（#/glass/*）回到玻璃登录页，经典版回到 #/login
-      const isGlass = window.location.hash.startsWith('#/glass')
-      const loginHash = isGlass ? '#/glass/login' : '#/login'
-      if (window.location.hash !== loginHash) {
+      // 会话失效：清掉本地登录标记并回登录页。已经在登录页时不再跳，
+      // 否则会刷掉用户正在输入的表单。
+      if (window.location.hash !== '#/login') {
         localStorage.removeItem('authed')
-        window.location.hash = loginHash
+        window.location.hash = '#/login'
       }
     }
     return Promise.reject(err)

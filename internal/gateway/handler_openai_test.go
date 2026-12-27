@@ -24,7 +24,7 @@ func TestCompletion_NonStreamOpenAI(t *testing.T) {
 	g, d := setupGateway(t)
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: srv.URL, APIKey: "sk-test", Format: "openai"})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o"})
-	k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 
 	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"oai/gpt-4o","messages":[{"role":"user","content":"hi"}],"max_tokens":50}`))
@@ -49,9 +49,19 @@ func TestCompletion_NonStreamOpenAI(t *testing.T) {
 	if records[0].TotalTokens != 15 {
 		t.Fatalf("recorded tokens=%d", records[0].TotalTokens)
 	}
+	if records[0].ErrorCode != 0 || records[0].ErrorBody != "" {
+		t.Fatalf("success record must not carry error details: %+v", records[0])
+	}
 	// 上游 mock 固定 sleep 50ms，调用耗时应被记录（留 10ms 余量防计时粒度误差）
 	if records[0].DurationMs < 40 {
 		t.Fatalf("recorded duration_ms=%d, want >= 40", records[0].DurationMs)
+	}
+	// 非流式响应整段到达：首字耗时与总耗时一致
+	if records[0].FirstTokenMs < 40 {
+		t.Fatalf("recorded first_token_ms=%d, want >= 40", records[0].FirstTokenMs)
+	}
+	if records[0].FirstTokenMs != records[0].DurationMs {
+		t.Fatalf("non-stream first_token_ms=%d want == duration_ms=%d", records[0].FirstTokenMs, records[0].DurationMs)
 	}
 }
 
@@ -71,7 +81,7 @@ func TestCompletion_StreamOpenAI(t *testing.T) {
 	g, d := setupGateway(t)
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: srv.URL, APIKey: "sk-test", Format: "openai"})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o"})
-	k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 
 	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"oai/gpt-4o","messages":[{"role":"user","content":"hi"}],"max_tokens":50,"stream":true}`))
@@ -100,6 +110,54 @@ func TestCompletion_StreamOpenAI(t *testing.T) {
 	}
 }
 
+// 业务规则：请求明细的「首字时间」记录从发起上游调用到模型开始输出（首个
+// 输出 token）的耗时，而不是整段流的总耗时。上游先回仅含 role 的块（只产生
+// message_start，不算模型输出），停顿后才发首个内容 delta，再停顿后收尾：
+// first_token_ms 只应包含第一段等待，明显小于包含两段等待的 duration_ms。
+func TestCompletion_StreamFirstTokenMs(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		f := w.(http.Flusher)
+		w.Write([]byte("data: {\"id\":\"c1\",\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\"}}]}\n\n"))
+		f.Flush()
+		time.Sleep(80 * time.Millisecond)
+		w.Write([]byte("data: {\"id\":\"c1\",\"model\":\"gpt-4o\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hi\"}}]}\n\n"))
+		f.Flush()
+		time.Sleep(80 * time.Millisecond)
+		w.Write([]byte("data: {\"id\":\"c1\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":3,\"completion_tokens\":2,\"total_tokens\":5}}\n\n"))
+		f.Flush()
+		w.Write([]byte("data: [DONE]\n\n"))
+		f.Flush()
+	}))
+	defer srv.Close()
+
+	g, d := setupGateway(t)
+	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: srv.URL, APIKey: "sk-test", Format: "openai"})
+	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o"})
+	k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
+	g.client = upstream.NewClient(http.DefaultClient)
+
+	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"oai/gpt-4o","messages":[{"role":"user","content":"hi"}],"max_tokens":50,"stream":true}`))
+	req.Header.Set("Authorization", "Bearer "+k.Key)
+	w := httptest.NewRecorder()
+	g.ServeHTTP(w, req)
+	if w.Code != 200 {
+		t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
+	}
+	records, total, _ := store.UsageRecordsList(d, 1, 10, "")
+	if total != 1 {
+		t.Fatalf("usage records=%d", total)
+	}
+	rec := records[0]
+	// 留 20ms 余量防计时粒度误差：首字约等于第一段 80ms 停顿
+	if rec.FirstTokenMs < 60 {
+		t.Fatalf("recorded first_token_ms=%d, want >= 60 (80ms pause before first content)", rec.FirstTokenMs)
+	}
+	if rec.DurationMs-rec.FirstTokenMs < 50 {
+		t.Fatalf("first_token_ms=%d duration_ms=%d, want stream duration to include the trailing 80ms pause", rec.FirstTokenMs, rec.DurationMs)
+	}
+}
+
 func TestCompletion_CrossFormat_AnthropicInOpenAIUp(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -110,7 +168,7 @@ func TestCompletion_CrossFormat_AnthropicInOpenAIUp(t *testing.T) {
 	g, d := setupGateway(t)
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: srv.URL, APIKey: "sk-test", Format: "openai"})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o"})
-	k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 
 	req := httptest.NewRequest("POST", "/v1/messages", strings.NewReader(`{"model":"oai/gpt-4o","max_tokens":50,"messages":[{"role":"user","content":"hi"}]}`))
@@ -143,7 +201,7 @@ func TestCompletion_UpstreamError(t *testing.T) {
 	g, d := setupGateway(t)
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: srv.URL, APIKey: "sk-test", Format: "openai"})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o"})
-	k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 
 	req := httptest.NewRequest("POST", "/v1/chat/completions", strings.NewReader(`{"model":"oai/gpt-4o","messages":[{"role":"user","content":"hi"}],"max_tokens":50}`))
@@ -159,8 +217,8 @@ func TestCompletion_UpstreamError(t *testing.T) {
 	}
 
 	records, _, _ := store.UsageRecordsList(d, 1, 10, "")
-	if len(records) != 1 || records[0].Status != "error" {
-		t.Fatalf("records=%+v", records)
+	if len(records) != 3 || records[0].Status != "error" || records[1].Status != "error" || records[2].Status != "error" {
+		t.Fatalf("records=%+v want three failed attempts", records)
 	}
 }
 
@@ -182,7 +240,7 @@ func TestResponsesNonStreamToOpenAIUpstream(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o"})
-	k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 
 	rec := httptest.NewRecorder()
@@ -229,7 +287,7 @@ func TestResponsesStreamFallbackNonStreamJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "m"})
-	k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 
 	// 第一轮：流式 + store，上游用非流式 JSON 应答
@@ -307,7 +365,7 @@ func TestResponsesStatefulToolLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "m"})
-	k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 	gw := g
 
@@ -390,7 +448,7 @@ func TestResponsesFailedCallDoesNotSave(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "m"})
-	k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 
 	rec := httptest.NewRecorder()
@@ -443,7 +501,7 @@ func TestResponsesFailedCallDoesNotSave(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.AddModel(d2, uid2, store.UpstreamModel{ModelName: "m"})
-	k2, _ := store.CreateExtKey(d2, "test", "", 0, 0, nil)
+	k2, _ := store.CreateExtKey(d2, "test", "", 0, 0, 0, nil)
 	g2.client = upstream.NewClient(http.DefaultClient)
 
 	recS := httptest.NewRecorder()
@@ -467,7 +525,7 @@ func TestResponsesUnknownPreviousID(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("POST", "/v1/responses", strings.NewReader(
 		`{"model":"mock/m","previous_response_id":"resp_nope","input":[{"role":"user","content":[{"type":"input_text","text":"hi"}]}]}`))
@@ -495,7 +553,7 @@ func TestCompletion_UpstreamError_AnthropicOut(t *testing.T) {
 	g, d := setupGateway(t)
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: srv.URL, APIKey: "sk-test", Format: "openai"})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o"})
-	k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 
 	req := httptest.NewRequest("POST", "/v1/messages", strings.NewReader(`{"model":"oai/gpt-4o","max_tokens":50,"messages":[{"role":"user","content":"hi"}]}`))

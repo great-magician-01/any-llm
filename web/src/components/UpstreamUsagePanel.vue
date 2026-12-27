@@ -2,8 +2,9 @@
 import { computed } from 'vue'
 import type { Upstream, UsageTotals } from '@/api/upstreams'
 import { isExpired } from '@/utils/upstreamStatus'
-import { formatInt } from '@/utils/format'
+import { formatCompact, formatInt } from '@/utils/format'
 import { quotaPercent, quotaStatus, type QuotaStatus } from '@/utils/quota'
+import EmptyState from './EmptyState.vue'
 
 const props = defineProps<{
   upstreams: Upstream[]
@@ -26,17 +27,24 @@ interface Quota {
   label: string
   used: number
   limit: number
+  /** 主文案：紧凑 token 单位（与页面其他位置一致），悬停 title 给精确整数 */
   text: string
+  exact: string
 }
 
 function quotas(u: Upstream): Quota[] {
   const t = usageOf(u)
-  const mk = (label: string, used: number | undefined, limit: number): Quota => ({
-    label,
-    used: used ?? 0,
-    limit,
-    text: t ? `${label} ${formatInt(used ?? 0)}${limit > 0 ? ' / ' + formatInt(limit) : ''}` : `${label} —`,
-  })
+  const mk = (label: string, used: number | undefined, limit: number): Quota => {
+    if (!t) return { label, used: 0, limit, text: label + ' —', exact: label + ' —' }
+    const value = used ?? 0
+    return {
+      label,
+      used: value,
+      limit,
+      text: label + ' ' + formatCompact(value) + (limit > 0 ? ' / ' + formatCompact(limit) : ''),
+      exact: label + ' ' + formatInt(value) + (limit > 0 ? ' / ' + formatInt(limit) : ''),
+    }
+  }
   return [mk('日', t?.daily_tokens, u.daily_token_limit), mk('月', t?.monthly_tokens, u.monthly_token_limit)]
 }
 
@@ -50,8 +58,8 @@ function statusOf(q: Quota): QuotaStatus {
 </script>
 
 <template>
-  <n-card title="上游用量" class="panel">
-    <div v-if="rows.length === 0" class="empty-hint">暂无上游</div>
+  <n-card title="上游用量与配额" class="panel">
+    <EmptyState v-if="rows.length === 0" title="暂无上游" />
     <div v-else class="up-list">
       <div
         v-for="u in rows"
@@ -65,16 +73,14 @@ function statusOf(q: Quota): QuotaStatus {
         </div>
         <div class="up-quotas">
           <div v-for="q in quotas(u)" :key="q.label" class="up-quota">
-            <span class="q-text mono">{{ q.text }}</span>
-            <n-progress
-              v-if="q.limit > 0"
-              type="line"
-              :percentage="pct(q)"
-              :status="statusOf(q)"
-              :height="5"
-              :show-indicator="false"
-              border-radius="3px"
-            />
+            <div class="q-row">
+              <span class="q-text mono" :title="q.exact">{{ q.text }}</span>
+              <span v-if="q.limit > 0" class="q-pct mono">{{ pct(q) }}%</span>
+            </div>
+            <!-- 没设限额（limit = 0）就不画轨道：空轨道会被误读成 0% 进度 -->
+            <div v-if="q.limit > 0" class="q-track">
+              <i :class="statusOf(q)" :style="{ width: pct(q) + '%' }"></i>
+            </div>
           </div>
         </div>
       </div>
@@ -83,17 +89,11 @@ function statusOf(q: Quota): QuotaStatus {
 </template>
 
 <style scoped>
-.empty-hint {
-  padding: 36px 0;
-  text-align: center;
-  color: var(--text-4);
-  font-size: 13px;
-}
 .up-row {
-  padding: 10px 0;
+  padding: 12px 0;
 }
 .up-row + .up-row {
-  border-top: 1px solid var(--border-soft);
+  border-top: 1px solid var(--border);
 }
 .up-row:first-child {
   padding-top: 2px;
@@ -105,12 +105,12 @@ function statusOf(q: Quota): QuotaStatus {
   display: flex;
   align-items: center;
   gap: 8px;
-  margin-bottom: 6px;
+  margin-bottom: 8px;
 }
 .up-name {
-  font-size: 13px;
+  font-size: var(--t-base);
   font-weight: 600;
-  color: var(--text);
+  color: var(--text-1);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -121,18 +121,48 @@ function statusOf(q: Quota): QuotaStatus {
 .up-quotas {
   display: grid;
   grid-template-columns: 1fr 1fr;
-  gap: 4px 18px;
+  gap: 16px;
 }
 @media (max-width: 640px) {
   .up-quotas {
     grid-template-columns: 1fr;
   }
 }
-.q-text {
+.q-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 6px;
+}
+.q-pct {
+  font-size: var(--t-xs);
+  color: var(--text-4);
+}
+.q-track {
+  margin-top: 5px;
+  height: 4px;
+  border-radius: 3px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+.q-track i {
   display: block;
-  font-size: 12px;
-  color: var(--text-3);
-  margin-bottom: 3px;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--ok);
+}
+.q-track i.warning {
+  background: var(--warn);
+}
+.q-track i.error {
+  background: var(--err);
+}
+.q-text {
+  font-size: var(--t-sm);
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .dim .q-text {
   color: var(--text-4);

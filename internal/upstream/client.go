@@ -21,6 +21,15 @@ import (
 	"github.com/great-magician-01/any-llm/internal/translate/responses"
 )
 
+// TransportError 标记请求发送或响应体读取阶段的网络失败。网关只对这一类
+// 非 HTTP 错误做自动重试；本地编码、响应解码等错误不会被误判为网络故障。
+type TransportError struct {
+	Err error
+}
+
+func (e *TransportError) Error() string { return e.Err.Error() }
+func (e *TransportError) Unwrap() error { return e.Err }
+
 type Client struct {
 	http *http.Client
 }
@@ -117,7 +126,7 @@ func (c *Client) Call(ctx context.Context, u *store.Upstream, irReq *translate.R
 	resp, err := c.http.Do(httpReq)
 	if err != nil {
 		logger.Error("upstream call failed", "url", target, "err", err)
-		return nil, fmt.Errorf("call upstream: %w", err)
+		return nil, &TransportError{Err: fmt.Errorf("call upstream: %w", err)}
 	}
 
 	if resp.StatusCode >= 400 {
@@ -150,7 +159,7 @@ func (c *Client) Call(ctx context.Context, u *store.Upstream, irReq *translate.R
 		// 非流式分支是历史口径（完整响应本就要整体读入），不在此收敛。
 		body, err := io.ReadAll(io.LimitReader(resp.Body, maxNonStreamJSONBody+1))
 		if err != nil {
-			return nil, fmt.Errorf("read response: %w", err)
+			return nil, &TransportError{Err: fmt.Errorf("read response: %w", err)}
 		}
 		if len(body) > maxNonStreamJSONBody {
 			return nil, fmt.Errorf("non-stream JSON response exceeds %d bytes", maxNonStreamJSONBody)
@@ -168,7 +177,7 @@ func (c *Client) Call(ctx context.Context, u *store.Upstream, irReq *translate.R
 		defer resp.Body.Close()
 		respBody, err := io.ReadAll(resp.Body)
 		if err != nil {
-			return nil, fmt.Errorf("read response: %w", err)
+			return nil, &TransportError{Err: fmt.Errorf("read response: %w", err)}
 		}
 		irResp, err := decodeResponseByFormat(u.Format, respBody)
 		if err != nil {

@@ -36,7 +36,7 @@ func TestCompletion_StreamRecordsAnthropicCacheTokens(t *testing.T) {
 	g, d := setupGateway(t)
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "ant", BaseURL: srv.URL, APIKey: "sk-ant", Format: "anthropic"})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "claude-3-5"})
-	k, _ := store.CreateExtKey(d, "cache-tokens", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "cache-tokens", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 
 	req := httptest.NewRequest("POST", "/v1/chat/completions",

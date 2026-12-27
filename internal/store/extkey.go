@@ -13,7 +13,10 @@ import (
 	"github.com/great-magician-01/any-llm/internal/db"
 )
 
-const keyPrefix = "all-sk-"
+// keyPrefix 是新生成密钥的前缀；legacyKeyPrefix 是历史前缀——生成已停用，
+// 但鉴权仍接受（IsValidKeyFormat 双前缀），存量密钥无需轮换即可继续使用。
+const keyPrefix = "sk-all-"
+const legacyKeyPrefix = "all-sk-"
 const keyRandomLen = 32
 const base62Chars = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"
 
@@ -25,7 +28,7 @@ var ErrExtKeyLabelTaken = errors.New("key label already exists")
 // CreateExtKey 新建密钥。读取+写入都在调用方的 writeSync 闭包里完成时，db.Writer
 // 会把它们串行化，两次并发创建同名不会同时通过检查。名称按 TrimSpace 归一后存储，
 // 与 UI 的 trim 行为一致（避免仅靠前后空白区分的「视觉重名」）。
-func CreateExtKey(d *sql.DB, label, remark string, dailyLimit, monthlyLimit int, allowedModels []string) (*ExtKey, error) {
+func CreateExtKey(d *sql.DB, label, remark string, dailyLimit, monthlyLimit, rpmLimit int, allowedModels []string) (*ExtKey, error) {
 	label = strings.TrimSpace(label)
 	taken, err := ExtKeyLabelTaken(d, label, 0)
 	if err != nil {
@@ -45,12 +48,12 @@ func CreateExtKey(d *sql.DB, label, remark string, dailyLimit, monthlyLimit int,
 	}
 	// key 列要按方言引用：MySQL 的 key 是保留字，不包反引号会语法错误。
 	keyCol := db.QuoteIdent(d, "key")
-	id, err := db.InsertReturningID(d, `INSERT INTO ext_keys (`+keyCol+`, label, remark, daily_token_limit, monthly_token_limit, allowed_models, created_at) VALUES (?,?,?,?,?,?,?) RETURNING id`,
-		key, label, remark, dailyLimit, monthlyLimit, allowedRaw, now)
+	id, err := db.InsertReturningID(d, `INSERT INTO ext_keys (`+keyCol+`, label, remark, daily_token_limit, monthly_token_limit, rpm_limit, allowed_models, created_at) VALUES (?,?,?,?,?,?,?,?) RETURNING id`,
+		key, label, remark, dailyLimit, monthlyLimit, rpmLimit, allowedRaw, now)
 	if err != nil {
 		return nil, fmt.Errorf("create ext key: %w", err)
 	}
-	k := &ExtKey{ID: id, Key: key, Label: label, Remark: remark, Enabled: true, DailyTokenLimit: dailyLimit, MonthlyTokenLimit: monthlyLimit, AllowedModels: allowedModels, CreatedAt: now}
+	k := &ExtKey{ID: id, Key: key, Label: label, Remark: remark, Enabled: true, DailyTokenLimit: dailyLimit, MonthlyTokenLimit: monthlyLimit, RPMLimit: rpmLimit, AllowedModels: allowedModels, CreatedAt: now}
 	// 落库即入缓存：新建的 key 下一个请求就能命中，不必再查一次。
 	putExtKey(k)
 	return k, nil
@@ -72,7 +75,7 @@ func generateKey() (string, error) {
 // 三个读取站点（按 key 直查、按 ID 直查、列表）共用这一份，加列只改这里与
 // extKeyRow，不再多处手写漂移。key 列在 MySQL 是保留字，按方言引用。
 func extKeyCols(d *sql.DB) string {
-	return "id, " + db.QuoteIdent(d, "key") + ", label, remark, enabled, daily_token_limit, monthly_token_limit, allowed_models, created_at, last_used_at"
+	return "id, " + db.QuoteIdent(d, "key") + ", label, remark, enabled, daily_token_limit, monthly_token_limit, rpm_limit, allowed_models, created_at, last_used_at"
 }
 
 // extKeyRow 是 extKeyCols 一行的扫描载体：targets 给出 Scan 目标，finish 把
@@ -86,7 +89,7 @@ type extKeyRow struct {
 
 func (r *extKeyRow) targets() []any {
 	return []any{&r.k.ID, &r.k.Key, &r.k.Label, &r.k.Remark, &r.enabled,
-		&r.k.DailyTokenLimit, &r.k.MonthlyTokenLimit, &r.allowedRaw, &r.k.CreatedAt, &r.lastUsed}
+		&r.k.DailyTokenLimit, &r.k.MonthlyTokenLimit, &r.k.RPMLimit, &r.allowedRaw, &r.k.CreatedAt, &r.lastUsed}
 }
 
 func (r *extKeyRow) finish() error {
@@ -162,7 +165,7 @@ func DeleteExtKey(d *sql.DB, id int64) error {
 	return nil
 }
 
-func UpdateExtKey(d *sql.DB, id int64, label, remark string, enabled bool, dailyLimit, monthlyLimit int, allowedModels []string) error {
+func UpdateExtKey(d *sql.DB, id int64, label, remark string, enabled bool, dailyLimit, monthlyLimit, rpmLimit int, allowedModels []string) error {
 	label = strings.TrimSpace(label)
 	// 当前名称在本函数内读（通常已处于 writeSync 闭包，随写入一起串行化）。
 	var curLabel string
@@ -184,8 +187,8 @@ func UpdateExtKey(d *sql.DB, id int64, label, remark string, enabled bool, daily
 	if err != nil {
 		return err
 	}
-	_, err = d.Exec(db.Rebind(d, `UPDATE ext_keys SET label=?, remark=?, enabled=?, daily_token_limit=?, monthly_token_limit=?, allowed_models=? WHERE id=? AND is_active = 1`),
-		label, remark, b2i(enabled), dailyLimit, monthlyLimit, allowedRaw, id)
+	_, err = d.Exec(db.Rebind(d, `UPDATE ext_keys SET label=?, remark=?, enabled=?, daily_token_limit=?, monthly_token_limit=?, rpm_limit=?, allowed_models=? WHERE id=? AND is_active = 1`),
+		label, remark, b2i(enabled), dailyLimit, monthlyLimit, rpmLimit, allowedRaw, id)
 	if err != nil {
 		return fmt.Errorf("update ext key %d: %w", id, err)
 	}
@@ -220,8 +223,10 @@ func TouchExtKey(d *sql.DB, id int64) error {
 	return nil
 }
 
+// IsValidKeyFormat 只做前缀形状检查（具体长度/字符集由 DB 命中与否兜底）：
+// 新的 sk-all- 与历史的 all-sk- 都算合法，其余一律非法。
 func IsValidKeyFormat(key string) bool {
-	return strings.HasPrefix(key, keyPrefix)
+	return strings.HasPrefix(key, keyPrefix) || strings.HasPrefix(key, legacyKeyPrefix)
 }
 
 // AllowsModel 报告该 key 是否可使用对外模型名 name（别名或 upstream/model，

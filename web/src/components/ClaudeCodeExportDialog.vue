@@ -7,7 +7,7 @@ import { collectExportModels, filterAllowedModels } from '../utils/exportModels'
 import { buildClaudeCodeSh, type ClaudeCodeMapping } from '../utils/claudeCodeConfig'
 import { errText } from '../utils/errText'
 
-// Claude Code（Linux）配置导出弹窗：两套 Keys 皮肤共用一份。
+// Claude Code（Linux）配置导出弹窗：密钥页与 Agent 配置抽屉共用一份。
 // 把各模型槽位映射到该密钥可用的网关模型后，生成追加到 ~/.bashrc 的
 // export 段（变量集与 cc-switch 一致，见 utils/claudeCodeConfig.ts）。
 const props = defineProps<{ show: boolean; apiKey: string; allowedModels?: string[] | null }>()
@@ -101,14 +101,14 @@ async function doCopy(evt?: MouseEvent) {
 
 <template>
   <n-modal :show="show" @update:show="(v: boolean) => emit('update:show', v)">
-    <n-card title="Claude Code 配置（Linux）" :bordered="false" style="width: 720px" role="dialog" aria-modal="true">
+    <n-card title="Claude Code 配置（Linux）" :bordered="false" style="width: min(720px, calc(100vw - 32px))" role="dialog" aria-modal="true">
       <p class="dlg-note">
         把 Claude Code 的各模型槽位映射到该密钥可用的网关模型，生成追加到
         <code class="mono">~/.bashrc</code> / <code class="mono">~/.zshrc</code> 的环境变量段
         （变量集与 cc-switch 一致）。勾选 <code class="mono">[1M]</code> 表示该槽位按 1M 上下文窗口处理
         ——仅客户端侧生效，发给网关的仍是裸模型 id。
       </p>
-      <n-alert v-if="!loading && models.length === 0" type="warning" style="margin-bottom: 12px">
+      <n-alert v-if="!loading && models.length === 0" type="warning" style="margin-bottom: var(--s3)">
         该密钥暂无可用模型：请先在「上游 / 模型别名」添加模型（或放宽该密钥的模型白名单），
         下方只能导出接入地址与密钥。
       </n-alert>
@@ -155,52 +155,63 @@ async function doCopy(evt?: MouseEvent) {
 
 <style scoped>
 .dlg-note {
-  margin: 0 0 14px;
-  font-size: 13px;
+  margin: 0 0 var(--s3);
+  font-size: var(--t-base);
   color: var(--text-3);
   line-height: 1.7;
 }
 .slot-rows {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--s2);
 }
 .slot-row {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--s2);
 }
 .slot-label {
-  width: 190px;
+  width: 180px;
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
 }
 .slot-name {
-  font-size: 13px;
-  color: var(--text);
+  font-size: var(--t-base);
+  color: var(--text-1);
 }
 .slot-desc {
-  font-size: 12px;
+  font-size: var(--t-sm);
   color: var(--text-4);
 }
 .opt-rows {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin-top: 14px;
+  gap: var(--s1);
+  margin-top: var(--s3);
 }
 .preview {
-  margin: 14px 0 0;
-  padding: 12px;
+  margin: var(--s3) 0 0;
+  padding: var(--s3);
   max-height: 260px;
   overflow: auto;
-  border: 1px solid var(--border-soft);
-  border-radius: 8px;
-  background: rgba(148, 163, 184, 0.08);
-  font-size: 12.5px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-subtle);
+  font-size: var(--t-sm);
   line-height: 1.6;
   color: var(--text-2);
   white-space: pre;
+}
+/* 窄视口：槽位行改为竖排，标签不再占固定宽度 */
+@media (max-width: 560px) {
+  .slot-row {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--s1);
+  }
+  .slot-label {
+    width: auto;
+  }
 }
 </style>

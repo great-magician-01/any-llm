@@ -101,7 +101,7 @@ function renderMd(text: string): string {
       <!-- 工具调用 -->
       <div v-else-if="v.kind === 'tool_use'" class="sub-block">
         <div class="tool-head">
-          <n-tag size="small" :bordered="false" type="info">{{ v.toolName }}</n-tag>
+          <span class="chip">{{ v.toolName }}</span>
         </div>
         <pre class="mono pre-wrap sub-body">{{ v.text }}</pre>
       </div>
@@ -109,9 +109,9 @@ function renderMd(text: string): string {
       <!-- 工具结果（超长折叠） -->
       <div v-else-if="v.kind === 'tool_result'" class="sub-block">
         <div class="tool-head">
-          <n-tag size="small" :bordered="false" :type="v.isError ? 'error' : 'default'">
+          <span class="chip" :class="{ 'chip-err': v.isError }">
             {{ v.isError ? '工具结果（错误）' : '工具结果' }}
-          </n-tag>
+          </span>
         </div>
         <n-collapse v-if="v.long">
           <n-collapse-item name="r">
@@ -138,13 +138,19 @@ function renderMd(text: string): string {
 .ir-content {
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: var(--s2);
   min-width: 0;
-  font-size: 13.5px;
+  font-size: var(--t-base);
 }
 .dim {
   color: var(--text-3);
-  font-size: 12.5px;
+  font-size: var(--t-sm);
+}
+/* 工具结果出错的 chip：语义色只在这里出现 */
+.chip-err {
+  color: var(--err);
+  border-color: var(--err);
+  background: var(--err-soft);
 }
 .plain-text {
   white-space: pre-wrap;
@@ -158,19 +164,20 @@ function renderMd(text: string): string {
 .sub-block {
   min-width: 0;
 }
+/* 内嵌块：bg-subtle 底 + 1px 描边 */
 .sub-body {
-  margin: 6px 0 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--code-bg);
-  border: 1px solid var(--border-soft);
-  font-size: 12.5px;
+  margin: var(--s2) 0 0;
+  padding: var(--s3);
+  border-radius: var(--r-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  font-size: var(--t-sm);
   line-height: 1.6;
   max-height: 480px;
   overflow: auto;
 }
 .tool-head {
-  margin-bottom: 2px;
+  margin-bottom: var(--s1);
 }
 /* markdown 渲染结果的基础排版（v-html 内容需 :deep 选择器） */
 .md {
@@ -178,7 +185,7 @@ function renderMd(text: string): string {
   word-break: break-word;
 }
 .md :deep(p) {
-  margin: 0 0 8px;
+  margin: 0 0 var(--s2);
 }
 .md :deep(p:last-child) {
   margin-bottom: 0;
@@ -187,49 +194,49 @@ function renderMd(text: string): string {
 .md :deep(h2),
 .md :deep(h3),
 .md :deep(h4) {
-  margin: 12px 0 6px;
-  color: var(--text);
-  font-size: 15px;
+  margin: var(--s3) 0 var(--s2);
+  color: var(--text-1);
+  font-size: var(--t-md);
 }
 .md :deep(ul),
 .md :deep(ol) {
-  margin: 4px 0 8px;
-  padding-left: 20px;
+  margin: var(--s1) 0 var(--s2);
+  padding-left: var(--s5);
 }
 .md :deep(pre) {
-  margin: 8px 0;
-  padding: 10px 12px;
-  border-radius: 8px;
-  background: var(--code-bg);
-  border: 1px solid var(--border-soft);
+  margin: var(--s2) 0;
+  padding: var(--s3);
+  border-radius: var(--r-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
   overflow-x: auto;
 }
 .md :deep(code) {
-  font-family: ui-monospace, 'SF Mono', Consolas, 'Courier New', monospace;
-  font-size: 12.5px;
+  font-family: var(--mono);
+  font-size: var(--t-sm);
 }
 .md :deep(:not(pre) > code) {
-  padding: 1px 5px;
-  border-radius: 4px;
-  background: rgba(148, 163, 184, 0.14);
+  padding: 1px var(--s1);
+  border-radius: var(--r-sm);
+  background: var(--bg-subtle);
 }
 .md :deep(a) {
-  color: var(--brand-hover);
+  color: var(--accent-text);
 }
 .md :deep(blockquote) {
-  margin: 8px 0;
-  padding: 2px 12px;
+  margin: var(--s2) 0;
+  padding: 2px var(--s3);
   border-left: 3px solid var(--border);
   color: var(--text-3);
 }
 .md :deep(table) {
   border-collapse: collapse;
-  margin: 8px 0;
+  margin: var(--s2) 0;
 }
 .md :deep(th),
 .md :deep(td) {
-  border: 1px solid var(--border-soft);
-  padding: 4px 10px;
-  font-size: 12.5px;
+  border: 1px solid var(--border);
+  padding: var(--s1) var(--s3);
+  font-size: var(--t-sm);
 }
 </style>

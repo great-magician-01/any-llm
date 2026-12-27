@@ -9,7 +9,7 @@ import (
 func TestInsertUsageAndSummary(t *testing.T) {
 	d := testDB(t)
 	uid, _ := CreateUpstream(d, &Upstream{Name: "u", BaseURL: "b", APIKey: "k", Format: "openai"})
-	k, _ := CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := CreateExtKey(d, "l", "", 0, 0, 0, nil)
 
 	rec := &UsageRecord{
 		ExtKeyID:         &k.ID,
@@ -22,6 +22,7 @@ func TestInsertUsageAndSummary(t *testing.T) {
 		CompletionTokens: 5,
 		TotalTokens:      15,
 		DurationMs:       500,
+		FirstTokenMs:     120,
 		Stream:           false,
 		Status:           "ok",
 	}
@@ -35,6 +36,7 @@ func TestInsertUsageAndSummary(t *testing.T) {
 	rec.CompletionTokens = 10
 	rec.TotalTokens = 30
 	rec.DurationMs = 0
+	rec.FirstTokenMs = 0
 	InsertUsage(d, rec)
 
 	// summary by model
@@ -74,10 +76,48 @@ func TestInsertUsageAndSummary(t *testing.T) {
 			if r.DurationMs != 500 {
 				t.Fatalf("listed duration_ms=%d want 500", r.DurationMs)
 			}
+			if r.FirstTokenMs != 120 {
+				t.Fatalf("listed first_token_ms=%d want 120", r.FirstTokenMs)
+			}
+		}
+		if r.Model == "gpt-4o-mini" && r.FirstTokenMs != 0 {
+			t.Fatalf("listed first_token_ms=%d want 0", r.FirstTokenMs)
 		}
 	}
 	if !sawTimed {
 		t.Fatal("gpt-4o record not returned by UsageRecordsList")
+	}
+}
+
+func TestUsageErrorDetailsRoundTrip(t *testing.T) {
+	d := testDB(t)
+	const body = `{"error":{"message":"quota exceeded","type":"insufficient_quota"}}`
+	if err := InsertUsage(d, &UsageRecord{
+		UpstreamName: "u", Model: "m", InFormat: "openai", UpFormat: "openai",
+		Status: "error", ErrorCode: 429, ErrorBody: body,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := InsertUsage(d, &UsageRecord{
+		UpstreamName: "u", Model: "m", InFormat: "openai", UpFormat: "openai", Status: "ok",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	records, _, err := UsageRecordsList(d, 1, 10, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 2 {
+		t.Fatalf("records=%d want 2", len(records))
+	}
+	// id DESC：成功记录在前，失败记录在后。
+	if records[0].ErrorCode != 0 || records[0].ErrorBody != "" {
+		t.Fatalf("success record leaked error details: %+v", records[0])
+	}
+	if records[1].ErrorCode != 429 || records[1].ErrorBody != body {
+		t.Fatalf("error details round trip = (%d, %q), want (429, %q)",
+			records[1].ErrorCode, records[1].ErrorBody, body)
 	}
 }
 
@@ -368,7 +408,7 @@ func TestUsageModels(t *testing.T) {
 func TestSumTokens(t *testing.T) {
 	d := testDB(t)
 	uid, _ := CreateUpstream(d, &Upstream{Name: "u", BaseURL: "b", APIKey: "k", Format: "openai"})
-	k, _ := CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := CreateExtKey(d, "l", "", 0, 0, 0, nil)
 
 	now := time.Now()
 	dayStart := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.Local)
@@ -425,9 +465,9 @@ func TestSumTokens(t *testing.T) {
 // 后重建）的 key 不合并成一行，且每行带 ext_key_id 供客户端区分同名行。
 func TestUsageSummaryByGroupKeyName(t *testing.T) {
 	d := testDB(t)
-	named, _ := CreateExtKey(d, "my-app", "", 0, 0, nil)
-	unnamed, _ := CreateExtKey(d, "", "", 0, 0, nil)
-	gone, _ := CreateExtKey(d, "gone-key", "", 0, 0, nil)
+	named, _ := CreateExtKey(d, "my-app", "", 0, 0, 0, nil)
+	unnamed, _ := CreateExtKey(d, "", "", 0, 0, 0, nil)
+	gone, _ := CreateExtKey(d, "gone-key", "", 0, 0, 0, nil)
 	orphan := int64(9999)
 
 	insert := func(extKeyID *int64, total int) {
@@ -447,7 +487,7 @@ func TestUsageSummaryByGroupKeyName(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 软删释放名称后重建同名 key：新旧两行 group_key 相同，靠 ext_key_id 区分
-	reborn, err := CreateExtKey(d, "gone-key", "", 0, 0, nil)
+	reborn, err := CreateExtKey(d, "gone-key", "", 0, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -494,7 +534,7 @@ func TestUsageSummaryByGroupKeyName(t *testing.T) {
 	}
 
 	// 改名随关联即时生效（用量记录不存名称快照）
-	if err := UpdateExtKey(d, named.ID, "renamed", "", true, 0, 0, nil); err != nil {
+	if err := UpdateExtKey(d, named.ID, "renamed", "", true, 0, 0, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	sums, err = UsageSummaryByGroup(d, "key", "", "")

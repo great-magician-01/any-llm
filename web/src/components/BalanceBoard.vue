@@ -1,20 +1,21 @@
 <script setup lang="ts">
-/** 概览页的余额/额度看板（经典/毛玻璃两套 Dashboard 共用）：每个上游一行，
- * quota 厂商（kimi-coding）展示 5h/周/月窗口的已用百分比进度条，balance 厂商
+/** 概览页的余额/额度看板：每个上游一行，quota 厂商（Kimi/MiniMax）展示各额度窗口的
+ * 已用百分比进度条（Kimi 新套餐为 5h/月，并附加油包余额与本月用量），balance 厂商
  * （DeepSeek/阶跃）展示余额。数据来自后端定期抓取的快照（listLatestBalances）。 */
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import type { Upstream } from '@/api/upstreams'
 import type { BalanceSnapshot } from '@/api/balances'
 import { quotaPercentFromString, quotaStatusFromString, type QuotaStatus } from '@/utils/quota'
-import { balanceView, balanceTooltip, formatFetchedAt, type BalanceView, type QuotaWindowView } from '@/utils/balance'
+import { balanceView, balanceTooltip, extraUsageText, formatFetchedAt, type BalanceView, type QuotaWindowView } from '@/utils/balance'
 import { isExpired } from '@/utils/upstreamStatus'
+import EmptyState from './EmptyState.vue'
 
 const props = defineProps<{
   upstreams: Upstream[]
   /** upstream id -> 最新余额/额度快照；无快照的上游不进看板 */
   snapshots: Record<number, BalanceSnapshot>
-  /** 点击行跳转的上游管理页路径（由 Dashboard 按当前套件算好：/upstreams 或 /glass/upstreams） */
+  /** 点击行跳转的上游管理页路径 */
   to: string
 }>()
 
@@ -60,7 +61,11 @@ function statusOf(w: QuotaWindowView): QuotaStatus {
 
 <template>
   <n-card title="余额 / 额度" class="panel">
-    <div v-if="rows.length === 0" class="empty-hint">暂无余额/额度数据，支持的上游会定期自动抓取</div>
+    <EmptyState
+      v-if="rows.length === 0"
+      title="暂无余额/额度数据"
+      hint="支持的上游会定期自动抓取"
+    />
     <div v-else class="bal-list">
       <div
         v-for="r in rows"
@@ -82,16 +87,12 @@ function statusOf(w: QuotaWindowView): QuotaStatus {
               <span class="w-text mono">
                 {{ w.label }} 已用 {{ w.percent }}%<span v-if="w.reset" class="w-reset">（{{ w.reset }} 重置）</span>
               </span>
-              <n-progress
-                type="line"
-                :percentage="pctOf(w)"
-                :status="statusOf(w)"
-                :height="5"
-                :show-indicator="false"
-                border-radius="3px"
-              />
+              <div class="w-track">
+                <i :class="statusOf(w)" :style="{ width: pctOf(w) + '%' }"></i>
+              </div>
             </template>
           </div>
+          <div v-if="r.view.extraUsage" class="w-text mono bal-wallet">{{ extraUsageText(r.view.extraUsage) }}</div>
         </div>
         <div v-else class="bal-amount mono">{{ r.view.text }}</div>
       </div>
@@ -100,18 +101,12 @@ function statusOf(w: QuotaWindowView): QuotaStatus {
 </template>
 
 <style scoped>
-.empty-hint {
-  padding: 36px 0;
-  text-align: center;
-  color: var(--text-4);
-  font-size: 13px;
-}
 .bal-row {
   padding: 10px 0;
   cursor: pointer;
 }
 .bal-row + .bal-row {
-  border-top: 1px solid var(--border-soft);
+  border-top: 1px solid var(--border);
 }
 .bal-row:first-child {
   padding-top: 2px;
@@ -126,9 +121,9 @@ function statusOf(w: QuotaWindowView): QuotaStatus {
   margin-bottom: 6px;
 }
 .bal-name {
-  font-size: 13px;
+  font-size: var(--t-base);
   font-weight: 600;
-  color: var(--text);
+  color: var(--text-1);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -139,36 +134,53 @@ function statusOf(w: QuotaWindowView): QuotaStatus {
 .bal-time {
   margin-left: auto;
   flex: none;
-  font-size: 11px;
+  font-size: var(--t-xs);
   color: var(--text-4);
 }
 .bal-windows {
   display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 4px 18px;
-}
-@media (max-width: 640px) {
-  .bal-windows {
-    grid-template-columns: 1fr;
-  }
+  grid-template-columns: 1fr;
+  gap: 6px;
 }
 .w-text {
   display: block;
-  font-size: 12px;
-  color: var(--text-3);
   margin-bottom: 3px;
+  font-size: var(--t-sm);
+  color: var(--text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .dim .w-text {
   color: var(--text-4);
+}
+/* 与「上游用量与配额」共用同一种 4px 轨道与状态色，两张卡的进度条看起来是一套 */
+.w-track {
+  height: 4px;
+  border-radius: 3px;
+  background: var(--bg-subtle);
+  overflow: hidden;
+}
+.w-track i {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--ok);
+}
+.w-track i.warning {
+  background: var(--warn);
+}
+.w-track i.error {
+  background: var(--err);
 }
 .w-reset,
 .w-missing {
   color: var(--text-4);
 }
 .bal-amount {
-  font-size: 15px;
+  font-size: var(--t-md);
   font-weight: 600;
-  color: var(--text);
+  color: var(--text-1);
 }
 .dim .bal-amount {
   color: var(--text-4);

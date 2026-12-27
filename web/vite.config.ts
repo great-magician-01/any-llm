@@ -11,6 +11,7 @@ export default defineConfig({
     proxy: {
       '/api': 'http://localhost:6718',
       '/v1': 'http://localhost:6718',
+      '/health': 'http://localhost:6718',
     },
   },
   test: {

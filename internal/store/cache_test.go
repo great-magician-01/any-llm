@@ -37,7 +37,7 @@ func cacheEntryOf[T any](n *ns[T], key string) (cacheEntry[T], bool) {
 func TestCachedExtKey(t *testing.T) {
 	pinTTL(t, time.Hour)
 	d := testDB(t)
-	k, err := CreateExtKey(d, "k1", "remark", 0, 0, []string{"oai/gpt-4o"})
+	k, err := CreateExtKey(d, "k1", "remark", 0, 0, 0, []string{"oai/gpt-4o"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,7 +68,7 @@ func TestCachedExtKey(t *testing.T) {
 	}
 
 	// 走写路径更新：下一个缓存读立刻是新值。
-	if err := UpdateExtKey(d, k.ID, "k1-renamed", "remark", false, 0, 0, nil); err != nil {
+	if err := UpdateExtKey(d, k.ID, "k1-renamed", "remark", false, 0, 0, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	fresh, _ := CachedExtKey(d, k.Key)
@@ -88,7 +88,7 @@ func TestCachedExtKey(t *testing.T) {
 // 新建的 key 落库即入缓存：不需要第二个请求来暖缓存。
 func TestCachedExtKeyWarmOnCreate(t *testing.T) {
 	d := testDB(t)
-	k, err := CreateExtKey(d, "warm", "", 0, 0, nil)
+	k, err := CreateExtKey(d, "warm", "", 0, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -293,7 +293,7 @@ func TestConfigCacheTTLRefresh(t *testing.T) {
 
 	d := testDB(t)
 	uid, _ := CreateUpstream(d, &Upstream{Name: "u1", BaseURL: "https://a", APIKey: "k", Format: "openai"})
-	k, _ := CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := CreateExtKey(d, "l", "", 0, 0, 0, nil)
 	aliasID, _ := CreateAlias(d, &ModelAlias{Name: "fixed", Bindings: []AliasBinding{{UpstreamID: uid, ModelName: "m1"}}})
 
 	// 预热三类缓存
@@ -385,7 +385,7 @@ func TestConfigCacheConcurrentReadWrite(t *testing.T) {
 
 	d := testDB(t)
 	uid, _ := CreateUpstream(d, &Upstream{Name: "u1", BaseURL: "https://a", APIKey: "k", Format: "openai"})
-	k, _ := CreateExtKey(d, "l", "", 0, 0, nil)
+	k, _ := CreateExtKey(d, "l", "", 0, 0, 0, nil)
 	CreateAlias(d, &ModelAlias{Name: "fixed", Bindings: []AliasBinding{{UpstreamID: uid, ModelName: "m1"}}})
 
 	stop := make(chan struct{})
@@ -415,7 +415,7 @@ func TestConfigCacheConcurrentReadWrite(t *testing.T) {
 			case <-stop:
 				return
 			default:
-				UpdateExtKey(d, k.ID, "l", "", true, n, 0, nil)
+				UpdateExtKey(d, k.ID, "l", "", true, n, 0, 0, nil)
 				u, err := GetUpstreamByID(d, uid)
 				if err != nil {
 					continue

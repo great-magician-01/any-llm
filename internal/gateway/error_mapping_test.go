@@ -137,7 +137,7 @@ func TestCompletion_Upstream5xxMapsToServerError(t *testing.T) {
 	g, d := setupGateway(t)
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: srv.URL, APIKey: "sk", Format: "openai"})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o"})
-	k, _ := store.CreateExtKey(d, "err-map", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "err-map", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 
 	req := httptest.NewRequest("POST", "/v1/chat/completions",
@@ -158,7 +158,12 @@ func TestCompletion_Upstream5xxMapsToServerError(t *testing.T) {
 	}
 
 	records, _, _ := store.UsageRecordsList(d, 1, 10, "")
-	if len(records) != 1 || records[0].Status != "error" {
-		t.Fatalf("records=%+v want one with status=error", records)
+	if len(records) != 3 || records[0].Status != "error" || records[1].Status != "error" || records[2].Status != "error" {
+		t.Fatalf("records=%+v want three attempts with status=error", records)
+	}
+	const wantBody = `{"error":{"message":"upstream down","type":"server_error"}}`
+	if records[0].ErrorCode != 503 || records[0].ErrorBody != wantBody {
+		t.Fatalf("recorded failure=(%d, %q), want (503, %q)",
+			records[0].ErrorCode, records[0].ErrorBody, wantBody)
 	}
 }

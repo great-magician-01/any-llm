@@ -58,6 +58,7 @@ func (a *API) createKey(w http.ResponseWriter, r *http.Request) {
 		Remark            string   `json:"remark"`
 		DailyTokenLimit   int      `json:"daily_token_limit"`
 		MonthlyTokenLimit int      `json:"monthly_token_limit"`
+		RPMLimit          int      `json:"rpm_limit"`
 		AllowedModels     []string `json:"allowed_models"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -65,9 +66,9 @@ func (a *API) createKey(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 400, map[string]any{"error": "invalid JSON"})
 		return
 	}
-	if req.DailyTokenLimit < 0 || req.MonthlyTokenLimit < 0 {
-		logger.Warn("admin: create key negative token limit", "daily", req.DailyTokenLimit, "monthly", req.MonthlyTokenLimit)
-		writeJSON(w, 400, map[string]any{"error": "token limits must be >= 0"})
+	if req.DailyTokenLimit < 0 || req.MonthlyTokenLimit < 0 || req.RPMLimit < 0 {
+		logger.Warn("admin: create key negative limit", "daily", req.DailyTokenLimit, "monthly", req.MonthlyTokenLimit, "rpm", req.RPMLimit)
+		writeJSON(w, 400, map[string]any{"error": "limits must be >= 0"})
 		return
 	}
 	allowed, badReq := normalizeAllowedModels(req.AllowedModels)
@@ -79,7 +80,7 @@ func (a *API) createKey(w http.ResponseWriter, r *http.Request) {
 	var k *store.ExtKey
 	if err := a.writeSync(func(d *sql.DB) error {
 		var e error
-		k, e = store.CreateExtKey(d, req.Label, req.Remark, req.DailyTokenLimit, req.MonthlyTokenLimit, allowed)
+		k, e = store.CreateExtKey(d, req.Label, req.Remark, req.DailyTokenLimit, req.MonthlyTokenLimit, req.RPMLimit, allowed)
 		return e
 	}); err != nil {
 		logger.Error("admin: create key DB write failed", "label", req.Label, "err", err)
@@ -115,6 +116,7 @@ func (a *API) updateKey(w http.ResponseWriter, r *http.Request, id int64) {
 		Enabled           *bool     `json:"enabled"`
 		DailyTokenLimit   *int      `json:"daily_token_limit"`
 		MonthlyTokenLimit *int      `json:"monthly_token_limit"`
+		RPMLimit          *int      `json:"rpm_limit"`
 		AllowedModels     *[]string `json:"allowed_models"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
@@ -149,6 +151,10 @@ func (a *API) updateKey(w http.ResponseWriter, r *http.Request, id int64) {
 	if req.MonthlyTokenLimit != nil {
 		monthly = *req.MonthlyTokenLimit
 	}
+	rpm := cur.RPMLimit
+	if req.RPMLimit != nil {
+		rpm = *req.RPMLimit
+	}
 	// 白名单：nil 保留现值；显式传 [] = 清除限制（全部可用）。
 	allowed := cur.AllowedModels
 	if req.AllowedModels != nil {
@@ -160,12 +166,12 @@ func (a *API) updateKey(w http.ResponseWriter, r *http.Request, id int64) {
 			return
 		}
 	}
-	if daily < 0 || monthly < 0 {
-		writeJSON(w, 400, map[string]any{"error": "token limits must be >= 0"})
+	if daily < 0 || monthly < 0 || rpm < 0 {
+		writeJSON(w, 400, map[string]any{"error": "limits must be >= 0"})
 		return
 	}
 	if err := a.writeSync(func(d *sql.DB) error {
-		return store.UpdateExtKey(d, id, label, remark, enabled, daily, monthly, allowed)
+		return store.UpdateExtKey(d, id, label, remark, enabled, daily, monthly, rpm, allowed)
 	}); err != nil {
 		logger.Error("admin: update key DB write failed", "id", id, "err", err)
 		writeSyncErr(w, 400, err)

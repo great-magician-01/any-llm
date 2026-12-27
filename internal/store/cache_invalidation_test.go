@@ -40,7 +40,7 @@ func TestCacheInvalidationTouchExtKeyKeepsCacheWarm(t *testing.T) {
 	pinTTL(t, time.Hour)
 	d := testDB(t)
 
-	k, err := CreateExtKey(d, "k1", "r", 0, 0, nil)
+	k, err := CreateExtKey(d, "k1", "r", 0, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestCacheInvalidationUpdateExtKeyRefreshesWithoutRequiringDB(t *testing.T) 
 	pinTTL(t, time.Hour)
 	d := testDB(t)
 
-	k, err := CreateExtKey(d, "k1", "r", 0, 0, []string{"oai/gpt-4o"})
+	k, err := CreateExtKey(d, "k1", "r", 0, 0, 0, []string{"oai/gpt-4o"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestCacheInvalidationUpdateExtKeyRefreshesWithoutRequiringDB(t *testing.T) 
 	}
 	keysGenBefore, _, _ := cacheGens()
 
-	if err := UpdateExtKey(d, k.ID, "k1-renamed", "note", false, 11, 22, []string{"oai/gpt-5"}); err != nil {
+	if err := UpdateExtKey(d, k.ID, "k1-renamed", "note", false, 11, 22, 0, []string{"oai/gpt-5"}); err != nil {
 		t.Fatal(err)
 	}
 	// 写路径必须递增代数：并发回填守卫靠它拦住「查询期间写库」的旧值。
@@ -326,14 +326,14 @@ func TestCacheHitDeepCopyIsolationOfPointerFields(t *testing.T) {
 	d := testDB(t)
 
 	// ext key：先让库里带上 last_used_at，再 Update（触发 refreshExtKey 回填整行）
-	k, err := CreateExtKey(d, "k1", "r", 0, 0, nil)
+	k, err := CreateExtKey(d, "k1", "r", 0, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := TouchExtKey(d, k.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := UpdateExtKey(d, k.ID, "k1", "r", true, 0, 0, nil); err != nil {
+	if err := UpdateExtKey(d, k.ID, "k1", "r", true, 0, 0, 0, nil); err != nil {
 		t.Fatal(err)
 	}
 	warm, err := CachedExtKey(d, k.Key)

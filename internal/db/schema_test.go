@@ -194,6 +194,32 @@ func TestSchemaUsageModelIndex(t *testing.T) {
 	}
 }
 
+// TestSchemaUsageRangeIndexes 盯住“主体 + 时间范围”的配额/概览查询索引。
+// 两个组合索引都从同一声明渲染到三种方言，存量库由通用普通索引迁移补建。
+func TestSchemaUsageRangeIndexes(t *testing.T) {
+	tbl, ok := schemaTableByName("usage_records")
+	if !ok {
+		t.Fatal("usage_records missing")
+	}
+	for _, ix := range []Index{
+		{Name: "idx_usage_ext_key_created", Columns: []string{"ext_key_id", "created_at"}},
+		{Name: "idx_usage_upstream_created", Columns: []string{"upstream_id", "created_at"}},
+	} {
+		for _, dialect := range []Dialect{DialectSQLite, DialectPostgres} {
+			ddl := joinDDL(mustDDL(t, tbl, dialect, DDLConfig{IfNotExists: true})[1:])
+			want := "CREATE INDEX IF NOT EXISTS " + ix.Name + " ON usage_records(" + ix.Columns[0] + ", " + ix.Columns[1] + ")"
+			if !strings.Contains(ddl, want) {
+				t.Errorf("%s usage range index missing %q:\n%s", dialect, want, ddl)
+			}
+		}
+		mysqlDDL := mustDDL(t, tbl, DialectMySQL, DDLConfig{IfNotExists: true})[0]
+		want := "KEY `" + ix.Name + "` (`" + ix.Columns[0] + "`, `" + ix.Columns[1] + "`)"
+		if !strings.Contains(mysqlDDL, want) {
+			t.Errorf("MySQL usage range index missing %q:\n%s", want, mysqlDDL)
+		}
+	}
+}
+
 // TestSchemaMySQLLongTextForSessionMessages 盯住 64 KiB 陷阱：MySQL 的 TEXT 只有
 // 64 KiB，而 messages 存的是累积的整段会话历史，长会话会直接写失败。
 func TestSchemaMySQLLongTextForSessionMessages(t *testing.T) {
@@ -509,5 +535,24 @@ func TestConversationShardColsMatchSchema(t *testing.T) {
 		if _, ok := ColumnByName(name); !ok {
 			t.Errorf("column %q is in the insert list but not in the schema", name)
 		}
+	}
+}
+
+// TestSchemaUsageDailyRollupIndex 盯住日汇总表的唯一键：InsertUsage 的
+// ON CONFLICT / ON DUPLICATE KEY 以它为冲突目标，日/月窗口也靠 day 前缀范围
+// 扫描；三种方言都必须从同一份声明渲染出来。
+func TestSchemaUsageDailyRollupIndex(t *testing.T) {
+	tbl, ok := schemaTableByName("usage_daily_rollups")
+	if !ok {
+		t.Fatal("usage_daily_rollups missing")
+	}
+	sqliteDDL := joinDDL(mustDDL(t, tbl, DialectSQLite, DDLConfig{IfNotExists: true})[1:])
+	const wantSQLite = "CREATE UNIQUE INDEX IF NOT EXISTS idx_usage_daily_rollups_key ON usage_daily_rollups(day, model, upstream_id)"
+	if !strings.Contains(sqliteDDL, wantSQLite) {
+		t.Errorf("SQLite usage_daily_rollups index statement wrong:\n%s", sqliteDDL)
+	}
+	mysqlDDL := mustDDL(t, tbl, DialectMySQL, DDLConfig{IfNotExists: true})[0]
+	if !strings.Contains(mysqlDDL, "UNIQUE KEY `idx_usage_daily_rollups_key` (`day`, `model`, `upstream_id`)") {
+		t.Errorf("MySQL usage_daily_rollups inline unique key wrong:\n%s", mysqlDDL)
 	}
 }

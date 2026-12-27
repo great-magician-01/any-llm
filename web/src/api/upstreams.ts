@@ -55,8 +55,20 @@ export async function deleteUpstream(id: number) {
   await client.delete(`/upstreams/${id}`)
 }
 
-export async function fetchModels(id: number) {
-  const { data } = await client.post(`/upstreams/${id}/fetch-models`)
+/**
+ * 拉取模型分两步（防止 OpenRouter 这类模型大户一次全量灌库后再手动清库）：
+ * - previewModels：{"preview": true} 只回源拉取候选模型名，后端不写库；
+ * - saveSelectedModels：{"models": [...]} 把用户勾选的模型名同步进模型表
+ *   （不再回源；软删未勾选的自动模型、保留手动模型与已配长度）。
+ * 直接 POST 空体仍是旧式「拉取并全量覆盖」，保留给兼容脚本调用。
+ */
+export async function previewModels(id: number) {
+  const { data } = await client.post(`/upstreams/${id}/fetch-models`, { preview: true })
+  return data.models as string[]
+}
+
+export async function saveSelectedModels(id: number, models: string[]) {
+  const { data } = await client.post(`/upstreams/${id}/fetch-models`, { models })
   return data.models as string[]
 }
 

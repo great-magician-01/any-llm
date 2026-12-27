@@ -68,6 +68,7 @@ function extKey(over: Partial<ExtKey> = {}): ExtKey {
     enabled: true,
     daily_token_limit: 0,
     monthly_token_limit: 0,
+    rpm_limit: 0,
     ...over,
   }
 }

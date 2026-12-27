@@ -153,7 +153,7 @@ func TestCompletionConcurrencyLimit429(t *testing.T) {
 	g, d := setupGateway(t)
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: srv.URL, APIKey: "sk", Format: "openai", MaxConcurrent: 1})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o"})
-	k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 
 	// 测试直接占住唯一的并发槽，模拟上游满载。
@@ -237,7 +237,7 @@ func TestStreamConcurrencyLimit429(t *testing.T) {
 	g, d := setupGateway(t)
 	uid, _ := store.CreateUpstream(d, &store.Upstream{Name: "oai", BaseURL: srv.URL, APIKey: "sk", Format: "openai", MaxConcurrent: 1})
 	store.AddModel(d, uid, store.UpstreamModel{ModelName: "gpt-4o"})
-	k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 
 	u, _ := store.GetUpstreamByID(d, uid)
@@ -263,7 +263,7 @@ func TestStreamConcurrencyLimit429(t *testing.T) {
 // 覆盖非流式与流式两条释放路径。
 func TestCompletionConcurrencySlotReleased(t *testing.T) {
 	g, d := setupGateway(t)
-	k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 
 	// 非流式：cap 1，连续两请求（第二个成功说明第一个的槽位已释放）。
@@ -296,5 +296,66 @@ func TestCompletionConcurrencySlotReleased(t *testing.T) {
 		if !strings.Contains(w.Body.String(), "[DONE]") {
 			t.Fatalf("stream request %d: body=%s", i, w.Body.String())
 		}
+	}
+}
+
+func TestConcManagerSnapshotTracksUnlimitedAndLimitChanges(t *testing.T) {
+	m := newConcManager()
+	unlimited := &store.Upstream{ID: 41, MaxConcurrent: 0}
+	rel1, ok := m.tryAcquire(unlimited)
+	if !ok {
+		t.Fatal("unlimited acquire should succeed")
+	}
+	rel2, _ := m.tryAcquire(unlimited)
+	limited := &store.Upstream{ID: 42, MaxConcurrent: 2}
+	limitedRel1, _ := m.tryAcquire(limited)
+	limitedRel2, _ := m.tryAcquire(limited)
+	if _, ok := m.tryAcquire(limited); ok {
+		t.Fatal("third limited acquire should fail")
+	}
+
+	states := m.snapshot()
+	if len(states) != 2 || states[0].UpstreamID != 41 || states[0].InFlight != 2 || states[0].Limit != 0 ||
+		states[1].UpstreamID != 42 || states[1].InFlight != 2 || states[1].Limit != 2 {
+		t.Fatalf("snapshot=%+v", states)
+	}
+	rel1()
+	rel1() // 幂等释放不能多减计数
+	states = m.snapshot()
+	if states[0].InFlight != 1 {
+		t.Fatalf("unlimited in_flight=%d want 1", states[0].InFlight)
+	}
+
+	// 调低上限只重建信号量，不打断旧请求；新槽与两个旧槽都计入真实在途数。
+	lowered := &store.Upstream{ID: 42, MaxConcurrent: 1}
+	newRel, ok := m.tryAcquire(lowered)
+	if !ok {
+		t.Fatal("new empty semaphore capacity 1 should accept one acquire")
+	}
+	states = m.snapshot()
+	if states[1].InFlight != 3 || states[1].Limit != 1 {
+		t.Fatalf("after limit change snapshot=%+v", states[1])
+	}
+	limitedRel1()
+	limitedRel2()
+	newRel()
+	rel2()
+	states = m.snapshot()
+	if states[0].InFlight != 0 || states[1].InFlight != 0 {
+		t.Fatalf("all releases should zero in-flight counts: %+v", states)
+	}
+}
+
+func TestConcManagerSnapshotReleasesExactlyOnce(t *testing.T) {
+	m := newConcManager()
+	u := &store.Upstream{ID: 43, MaxConcurrent: 1}
+	rel, _ := m.tryAcquire(u)
+	if got := m.snapshot()[0].InFlight; got != 1 {
+		t.Fatalf("in_flight=%d want 1", got)
+	}
+	rel()
+	rel()
+	if got := m.snapshot()[0].InFlight; got != 0 {
+		t.Fatalf("in_flight after double release=%d want 0", got)
 	}
 }

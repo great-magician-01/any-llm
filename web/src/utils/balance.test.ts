@@ -95,6 +95,68 @@ describe('balanceTooltip', () => {
   })
 })
 
+describe('extra_usage（Kimi 加油包）', () => {
+  const wallet = (over: Record<string, unknown> = {}) => ({
+    currency: 'CNY', balance: '175.00', total: '175.00',
+    monthly_used: '50.00', monthly_limit: '100.00', monthly_limit_enabled: false, ...over,
+  })
+  const withWallet = (over: Record<string, unknown> = {}) => snap({
+    kind: 'quota',
+    windows: [
+      { id: 'five_hour', used_percent: '10.0', reset_at: '2026-09-11T19:02:51Z' },
+      { id: 'monthly', used_percent: '40.0', reset_at: '2026-10-01T00:00:00Z' },
+    ],
+    extra_usage: wallet(over),
+  })
+
+  it('balanceView 输出加油包余额与本月已用；未启用月上限时 limit 为 null', () => {
+    const v = balanceView(withWallet())
+    if (v?.kind !== 'quota') throw new Error('expected quota')
+    expect(v.windows.map(w => w.id)).toEqual(['five_hour', 'monthly'])
+    expect(v.extraUsage).toEqual({ balance: '¥175.00', used: '¥50.00', limit: null })
+  })
+
+  it('启用月上限时输出上限金额', () => {
+    const v = balanceView(withWallet({ monthly_limit_enabled: true }))
+    if (v?.kind !== 'quota') throw new Error('expected quota')
+    expect(v.extraUsage).toEqual({ balance: '¥175.00', used: '¥50.00', limit: '¥100.00' })
+  })
+
+  it('只有加油包没有窗口也能生成视图，不补 5h 占位', () => {
+    const v = balanceView(snap({ kind: 'quota', windows: [], extra_usage: wallet() }))
+    if (v?.kind !== 'quota') throw new Error('expected quota')
+    expect(v.windows).toEqual([])
+    expect(v.extraUsage?.balance).toBe('¥175.00')
+  })
+
+  it('摘要与 tooltip 带上加油包', () => {
+    const s = withWallet({ monthly_limit_enabled: true })
+    expect(balanceSummary(s)).toContain('加油包 ¥175.00（本月已用 ¥50.00 / ¥100.00）')
+    expect(balanceTooltip(s)).toContain('加油包余额 ¥175.00，本月已用 ¥50.00（月上限 ¥100.00）')
+  })
+
+  it('未启用月上限时 tooltip 标注未设月上限', () => {
+    expect(balanceTooltip(withWallet())).toContain('加油包余额 ¥175.00，本月已用 ¥50.00（未设月上限）')
+  })
+})
+
+describe('不同厂商的 tooltip 提示互不串用', () => {
+  it('MiniMax 快照不出现 Kimi 的 5h 提示', () => {
+    const s = snap({
+      kind: 'quota',
+      windows: [
+        { id: 'five_hour', used_percent: '8.0', reset_at: '2026-12-08T12:00:19Z' },
+        { id: 'weekly', used_percent: '19.0', reset_at: '2026-12-14T12:00:00Z' },
+      ],
+    }, 'minimax')
+    const t = balanceTooltip(s)
+    expect(t).toContain('5h 8.0%')
+    expect(t).toContain('周 19.0%')
+    expect(t).not.toContain('厂商仅在有活跃用量时返回 5h 窗口')
+    expect(t).not.toContain('5h 窗口本次未返回')
+  })
+})
+
 describe('formatFetchedAt', () => {
   it('当天只显示时刻，跨天带日期', () => {
     expect(formatFetchedAt(localISO(new Date()))).toMatch(/^\d{2}:\d{2}:\d{2}$/)

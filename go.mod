@@ -4,6 +4,7 @@ go 1.22
 
 require (
 	github.com/go-sql-driver/mysql v1.8.1
+	github.com/great-magician-01/logwriter v1.3.0
 	github.com/jackc/pgx/v5 v5.4.3
 	modernc.org/sqlite v1.34.5
 )

@@ -107,7 +107,7 @@ func setupMultiEndpointGateway(t *testing.T, s *multiEndpointServer) (*Gateway, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	k, err := store.CreateExtKey(d, "test", "", 0, 0, nil)
+	k, err := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -242,7 +242,7 @@ func TestMultiEndpoint_StreamPassthrough(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	k, _ := store.CreateExtKey(d, "test", "", 0, 0, nil)
+	k, _ := store.CreateExtKey(d, "test", "", 0, 0, 0, nil)
 	g.client = upstream.NewClient(http.DefaultClient)
 
 	req := httptest.NewRequest("POST", "/v1/messages", strings.NewReader(`{"model":"ds/m","max_tokens":50,"stream":true,"messages":[{"role":"user","content":"hi"}]}`))
