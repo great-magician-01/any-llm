@@ -23,6 +23,9 @@ type harnessRule struct {
 //     模块统一拼装：产品名 + 版本 + 仓库注释，形如
 //     "deepseek-harness/1.2.3 (+https://github.com/deepseek-ai/deepseek-harness)"，
 //     所以匹配产品名即可；白牌/fork 部署可能换成短名 "dsh/…"，一并归一。
+//   - MiniMax Code（MCode）的本地 runtime 由 withMiniMaxCodeUserAgent 给
+//     provider 请求注入固定 UA "MiniMaxCode"（无 "/版本" 后缀），通用兜底
+//     提取不到名字，所以单列规则；带连字符的变体一并归一为 minimax-code。
 //   - 规则表未命中的 UA 再走通用兜底（见 detectHarness）；空 UA 或没有
 //     "名称/版本" 形态 token 的 UA 落到 default，返回 "unknown"（原始 UA
 //     仍 verbatim 存在 user_agent 列，这里只产出规范名）。
@@ -31,6 +34,8 @@ var harnessRules = []harnessRule{
 	{"claude-cli", "claude-code"},
 	{"deepseek-harness", "deepseek-harness"},
 	{"dsh/", "deepseek-harness"},
+	{"minimaxcode", "minimax-code"},
+	{"minimax-code", "minimax-code"},
 	{"codex", "codex"},
 	{"aider", "aider"},
 	{"cursor", "cursor"},
