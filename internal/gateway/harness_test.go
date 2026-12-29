@@ -37,6 +37,12 @@ func TestDetectHarness(t *testing.T) {
 		// deepseek（而不是 deepseek-harness，也不会被 SDK 字样截走）。
 		{"deepseek/1.0", "deepseek"},
 
+		// MiniMax Code（MCode）真实 UA：本地 runtime 注入的固定产品名，
+		// 不带 "/版本" 后缀，必须走规则表而不是通用兜底。
+		{"MiniMaxCode", "minimax-code"},
+		{"MiniMaxCode/3.1.30", "minimax-code"}, // 带版本后缀同样归一
+		{"minimax-code/1.0", "minimax-code"},   // 连字符变体
+
 		// 通用兜底：规则表未命中时按 "名称/版本" 形态 token 提取产品名。
 		{"ZCode/3.16.2 ai-sdk/provider-utils/4.0.27 runtime/node.js/24", "zcode"}, // 真实 ZCode UA
 		{"ZCODE/1.0", "zcode"}, // 大小写不敏感
