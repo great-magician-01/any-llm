@@ -37,6 +37,7 @@ import { quotaPercentFromString, quotaStatusFromString } from '@/utils/quota'
 import { expiryLabel, isExpired } from '@/utils/upstreamStatus'
 import { tagLabel, tagTone } from '@/utils/upstreamTag'
 import { formatInt } from '@/utils/format'
+import { useClipboard } from '@/composables/useClipboard'
 import AppIcon from './AppIcon.vue'
 import EmptyState from './EmptyState.vue'
 
@@ -69,6 +70,17 @@ const emit = defineEmits<{
   (e: 'edit-model', model: UpstreamModel): void
   (e: 'delete-model', modelId: number): void
 }>()
+
+/* ---------- 复制出口模型名称 ---------- */
+const { copyText } = useClipboard()
+/** 不经过别名时该模型的对外名称：上游名/模型名 */
+function publicName(m: UpstreamModel): string {
+  return `${props.upstream.name}/${m.model_name}`
+}
+function copyModelName(e: MouseEvent, m: UpstreamModel) {
+  const name = publicName(m)
+  void copyText(name, e, { success: `已复制出口模型名称：${name}`, fail: `复制失败，请手动复制：${name}` })
+}
 
 /* ---------- 余额 / 额度 ---------- */
 const balance = computed(() => balanceView(props.balance))
@@ -292,6 +304,15 @@ function fmtK(n: number): string {
           <span v-if="m.manual" class="mtag-x">手动</span>
           <span v-if="m.multimodal" class="mtag-x">多模态</span>
           <span class="mtag-x mono mtag-size">{{ fmtK(m.context_length) }} / {{ fmtK(m.max_output_length) }}</span>
+          <button
+            type="button"
+            class="mtag-copy"
+            :aria-label="`复制出口模型名称 ${publicName(m)}`"
+            :title="`复制出口模型名称：${publicName(m)}`"
+            @click.stop="copyModelName($event, m)"
+          >
+            <AppIcon name="copy" :size="12" />
+          </button>
         </n-tag>
       </div>
       <EmptyState v-else title="暂无模型" hint="可手动添加模型名，或点击「拉取模型」从上游获取" />
@@ -621,6 +642,33 @@ function fmtK(n: number): string {
 }
 .mtag-x:last-of-type {
   margin-left: auto;
+}
+.mtag-copy {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-4);
+  cursor: pointer;
+  transition:
+    background var(--dur) var(--ease),
+    color var(--dur) var(--ease),
+    border-color var(--dur) var(--ease);
+}
+.mtag-copy:hover {
+  background: var(--bg-subtle);
+  border-color: var(--border);
+  color: var(--text-1);
+}
+.mtag-copy:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
 }
 .up-models :deep(.empty-hint) {
   padding: 20px 8px 6px;

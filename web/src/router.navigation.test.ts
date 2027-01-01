@@ -15,6 +15,7 @@ const BUSINESS_PAGES = [
   'dashboard',
   'upstreams',
   'aliases',
+  'models',
   'keys',
   'usage',
   'monitoring',

@@ -1,7 +1,8 @@
 /**
  * 客户端配置导出（opencode / OMP / dsh）共用的模型清单收集。
  *
- * 清单口径与网关 /v1/models 完全一致：
+ * 清单口径与网关 /v1/models 完全一致，展开逻辑统一由 utils/publicModels 的
+ * expandPublicModels 提供（「对外模型」页也读同一份结果）：
  *   - 直连名 upstream/model：只收启用且未过期的上游——禁用/过期上游的模型
  *     导出来了这个 key 也用不了（与 /v1/models 的隐藏口径一致）；
  *   - 别名：只看**当前生效配置**（active_profile），至少有一个可用绑定
@@ -9,17 +10,9 @@
  * 别名的长度取当前配置链上第一个可用绑定的模型配置（与网关的候选顺序一致）；
  * 绑定指向的模型行已不存在时回落网关默认值。
  */
-import {
-  listUpstreams,
-  listModels,
-  DEFAULT_MODEL_CONTEXT_LENGTH,
-  DEFAULT_MODEL_MAX_OUTPUT_LENGTH,
-  type Upstream,
-  type UpstreamModel,
-} from '../api/upstreams'
+import { listUpstreams, listModels, type Upstream, type UpstreamModel } from '../api/upstreams'
 import { listAliases, type ModelAlias } from '../api/aliases'
-import { normalizeProfileName } from './aliasProfiles'
-import { isExpired } from './upstreamStatus'
+import { expandPublicModels } from './publicModels'
 
 /** 一个待导出的模型：对外 id（与 /v1/models 列出的一致）+ 容量 */
 export interface ExportModel {
@@ -38,36 +31,11 @@ export function expandExportModels(
   aliases: ModelAlias[],
   now: number = Date.now(),
 ): ExportModel[] {
-  // Map 去重：别名与直连名撞同 id 时别名覆盖（网关也是别名优先解析，
-  // 见 handler_openai.go 的模型解析顺序）。
-  const out = new Map<string, ExportModel>()
-  const upsById = new Map<number, Upstream>()
-  for (const u of ups) {
-    if (u.id == null) continue
-    upsById.set(u.id, u)
-    if (!u.enabled || isExpired(u, now)) continue
-    for (const m of modelsByUpstream.get(u.id) ?? []) {
-      const id = `${u.name}/${m.model_name}`
-      out.set(id, { id, contextLength: m.context_length, maxOutputLength: m.max_output_length })
-    }
-  }
-  for (const a of aliases) {
-    const active = normalizeProfileName(a.active_profile ?? '')
-    const live = a.bindings.find((b) => {
-      // 非当前生效配置的绑定此刻不会被网关解析，不能据此导出别名
-      if (normalizeProfileName(b.profile ?? '') !== active) return false
-      const u = upsById.get(b.upstream_id)
-      return u != null && u.enabled && !isExpired(u, now)
-    })
-    if (!live) continue // 当前配置全绑定不可用：/v1/models 不列出，导出同样跳过
-    const cfg = modelsByUpstream.get(live.upstream_id)?.find((m) => m.model_name === live.model_name)
-    out.set(a.name, {
-      id: a.name,
-      contextLength: cfg && cfg.context_length > 0 ? cfg.context_length : DEFAULT_MODEL_CONTEXT_LENGTH,
-      maxOutputLength: cfg && cfg.max_output_length > 0 ? cfg.max_output_length : DEFAULT_MODEL_MAX_OUTPUT_LENGTH,
-    })
-  }
-  return [...out.values()]
+  return expandPublicModels(ups, modelsByUpstream, aliases, now).models.map((m) => ({
+    id: m.id,
+    contextLength: m.contextLength,
+    maxOutputLength: m.maxOutputLength,
+  }))
 }
 
 /**
