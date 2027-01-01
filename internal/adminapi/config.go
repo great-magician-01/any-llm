@@ -47,11 +47,36 @@ type configUpstreamModel struct {
 	Multimodal bool `json:"multimodal"`
 }
 
+// configUpstreamKey 配置导出/导入里的单把上游 key。与旧版 api_key 字段的关系：
+// 导出无条件写出 keys（含旧格式的 api_key=主 key 镜像，方便旧服务端/脚本读取）；
+// 导入时 keys 缺席 → 按旧版单 key 语义处理 api_key；keys 给出（含空数组）→ 以它
+// 为准。不携带 key 行 ID，导入按相同 api_key 复用库中现有行以保留 key 级用量。
+type configUpstreamKey struct {
+	APIKey            string `json:"api_key"`
+	Enabled           bool   `json:"enabled"`
+	DailyTokenLimit   int    `json:"daily_token_limit"`
+	MonthlyTokenLimit int    `json:"monthly_token_limit"`
+}
+
+func storeKeysFromConfig(in []configUpstreamKey) []store.UpstreamKey {
+	out := make([]store.UpstreamKey, 0, len(in))
+	for _, k := range in {
+		out = append(out, store.UpstreamKey{
+			APIKey: k.APIKey, Enabled: k.Enabled,
+			DailyTokenLimit: k.DailyTokenLimit, MonthlyTokenLimit: k.MonthlyTokenLimit,
+		})
+	}
+	return out
+}
+
 type configUpstream struct {
 	Name    string `json:"name"`
 	BaseURL string `json:"base_url"`
 	APIKey  string `json:"api_key"`
-	Format  string `json:"format"`
+	// Keys 多 key 列表（选填）。指针三态：nil = 旧文件（按单 key api_key 处理），
+	// 非 nil 数组（含空数组）= 以数组为完整 key 列表。
+	Keys   *[]configUpstreamKey `json:"keys,omitempty"`
+	Format string               `json:"format"`
 	// 附加格式端点（选填）。指针沿用「缺席即保留」惯例：导入时 nil = 新建不带 /
 	// 更新保留现值，显式空数组 = 清空；导出侧无条件写出（空也落成 []），否则
 	// 导出→导入往返永远无法清空该字段。v1 旧文件没有该字段，语义不变。
@@ -119,6 +144,14 @@ func (a *API) handleConfigExport(w http.ResponseWriter, r *http.Request) {
 			Tag:             &u.Tag,
 			DailyTokenLimit: &u.DailyTokenLimit, MonthlyTokenLimit: &u.MonthlyTokenLimit, MaxConcurrent: &u.MaxConcurrent,
 			ExpiresAt: optTime{set: true, t: u.ExpiresAt}}
+		// 多 key 列表无条件写出（没有也落成 []）：缺省在导入侧是「旧版单 key
+		// 语义」，不写该键的导出文件永远无法表达「清空全部 key」。
+		ks := make([]configUpstreamKey, 0, len(u.Keys))
+		for _, k := range u.Keys {
+			ks = append(ks, configUpstreamKey{APIKey: k.APIKey, Enabled: k.Enabled,
+				DailyTokenLimit: k.DailyTokenLimit, MonthlyTokenLimit: k.MonthlyTokenLimit})
+		}
+		cu.Keys = &ks
 		// 附加端点无条件写出（没有也落成 []）：缺省在导入侧是「保留现值」，
 		// 不写该键的导出文件永远无法清空目标实例上的附加端点（有损往返）。
 		eps := append([]store.UpstreamEndpoint{}, u.ExtraEndpoints...)
@@ -315,6 +348,25 @@ func validateImport(in *configFile) error {
 		}
 		if u.MaxConcurrent != nil && *u.MaxConcurrent < 0 {
 			return fmt.Errorf("upstreams[%d]: max_concurrent must be >= 0 (0 = unlimited)", i)
+		}
+		if u.Keys != nil {
+			seenKeys := make(map[string]bool, len(*u.Keys))
+			for j := range *u.Keys {
+				k := &(*u.Keys)[j]
+				if strings.TrimSpace(k.APIKey) == "" {
+					return fmt.Errorf("upstreams[%d].keys[%d]: api_key is required", i, j)
+				}
+				if seenKeys[k.APIKey] {
+					return fmt.Errorf("upstreams[%d].keys[%d]: duplicate api_key", i, j)
+				}
+				seenKeys[k.APIKey] = true
+				if k.DailyTokenLimit < 0 {
+					return fmt.Errorf("upstreams[%d].keys[%d]: daily_token_limit must be >= 0", i, j)
+				}
+				if k.MonthlyTokenLimit < 0 {
+					return fmt.Errorf("upstreams[%d].keys[%d]: monthly_token_limit must be >= 0", i, j)
+				}
+			}
 		}
 		seen := make(map[string]bool, len(u.Models))
 		for j := range u.Models {
@@ -517,6 +569,10 @@ func applyImportUpstream(d *sql.DB, t *importUpstreamTarget) (int64, bool, error
 	if t.row == nil {
 		nu := &store.Upstream{Name: t.u.Name, BaseURL: t.u.BaseURL, APIKey: t.u.APIKey, Format: t.u.Format, Enabled: true,
 			MaxConcurrent: store.DefaultMaxConcurrent}
+		if t.u.Keys != nil {
+			nu.Keys = storeKeysFromConfig(*t.u.Keys)
+			nu.APIKey = "" // 以 keys 为准，store 计算主 key 镜像
+		}
 		if err := applyConfigUpstream(nu, t.u); err != nil {
 			return 0, false, err
 		}
@@ -533,8 +589,20 @@ func applyImportUpstream(d *sql.DB, t *importUpstreamTarget) (int64, bool, error
 		return id, true, nil
 	}
 	t.row.BaseURL = t.u.BaseURL
-	t.row.APIKey = t.u.APIKey
 	t.row.Format = t.u.Format
+	if t.u.Keys != nil {
+		// 新格式：以 keys 为完整列表（空数组 = 清空），store 按 api_key 复用现有行。
+		t.row.Keys = storeKeysFromConfig(*t.u.Keys)
+		t.row.APIKey = ""
+	} else if t.u.APIKey != "" {
+		// 旧格式没有 keys 字段：按旧版单 key 语义覆盖为唯一一把 key。
+		t.row.Keys = []store.UpstreamKey{{APIKey: t.u.APIKey, Enabled: true}}
+		t.row.APIKey = t.u.APIKey
+	} else {
+		// 旧格式且 api_key 为空：旧语义是把 api_key 清空，对应清空全部 key。
+		t.row.Keys = []store.UpstreamKey{}
+		t.row.APIKey = ""
+	}
 	if err := applyConfigUpstream(t.row, t.u); err != nil {
 		return 0, false, err
 	}

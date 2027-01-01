@@ -61,10 +61,14 @@ type Upstream struct {
 	MonthlyTokenLimit int    `json:"monthly_token_limit"`
 	// MaxConcurrent 该上游允许的在途请求并发上限；0 = 不限，新建默认
 	// DefaultMaxConcurrent。由网关在 dispatch 前按上游 ID 的信号量强制执行。
-	MaxConcurrent int       `json:"max_concurrent"`
-	ModelCount    int       `json:"model_count"`
-	CreatedAt     time.Time `json:"created_at"`
-	UpdatedAt     time.Time `json:"updated_at"`
+	MaxConcurrent int `json:"max_concurrent"`
+	// Keys 该上游配置的 API key 列表（按配置顺序，靠前优先）。所有读路径都会
+	// 填好它（空列表 = 历史无 key 上游，网关退化为沿用 APIKey 单把）；APIKey
+	// 字段是主 key（第一把启用 key）的镜像，供旧调用点/配置导出兼容读取。
+	Keys       []UpstreamKey `json:"keys"`
+	ModelCount int           `json:"model_count"`
+	CreatedAt  time.Time     `json:"created_at"`
+	UpdatedAt  time.Time     `json:"updated_at"`
 	// ExpiresAt 有效期截止时刻；nil = 永久有效。到点后该上游在网关侧等同禁用
 	// （直连 404、别名候选跳过、/v1/models 隐藏），续期即恢复——不改 enabled，
 	// 两个维度互相独立。
@@ -81,6 +85,20 @@ func (u *Upstream) Expired(now time.Time) bool {
 type UpstreamEndpoint struct {
 	Format  string `json:"format"`
 	BaseURL string `json:"base_url"`
+}
+
+// UpstreamKey 上游的一把 API key。每把 key 可独立启用并配置日/月 token 限额
+// （0 = 不限，按 usage_records.upstream_key_id 聚合统计）；网关按配置顺序优先
+// 使用，遇到上游 429 时把命中的 key 冷却 60 秒并立即换下一把可用 key。
+type UpstreamKey struct {
+	ID                int64     `json:"id"`
+	UpstreamID        int64     `json:"upstream_id"`
+	APIKey            string    `json:"api_key"`
+	Enabled           bool      `json:"enabled"`
+	DailyTokenLimit   int       `json:"daily_token_limit"`
+	MonthlyTokenLimit int       `json:"monthly_token_limit"`
+	CreatedAt         time.Time `json:"created_at"`
+	UpdatedAt         time.Time `json:"updated_at"`
 }
 
 // ValidateExtraEndpoints 校验附加端点配置：format 必须在已知协议白名单内、
@@ -157,9 +175,12 @@ type ExtKey struct {
 }
 
 type UsageRecord struct {
-	ID                  int64     `json:"id"`
-	ExtKeyID            *int64    `json:"ext_key_id"`
-	UpstreamID          *int64    `json:"upstream_id"`
+	ID         int64  `json:"id"`
+	ExtKeyID   *int64 `json:"ext_key_id"`
+	UpstreamID *int64 `json:"upstream_id"`
+	// UpstreamKeyID 服务本次请求的上游 key（upstream_keys.id）；历史无 key
+	// 上游或尚未选 key 就失败的记录为 nil。
+	UpstreamKeyID       *int64    `json:"upstream_key_id"`
 	UpstreamName        string    `json:"upstream_name"`
 	Model               string    `json:"model"`
 	InFormat            string    `json:"in_format"`

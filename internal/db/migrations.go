@@ -485,6 +485,43 @@ func migrateUsageDailyRollup(d *sql.DB) error {
 	return nil
 }
 
+// migrateUpstreamKeys 把存量单 key 上游回填成 upstream_keys 里的第一把 key：
+// 只处理「没有任何 key 行（含已软删）」且 api_key 非空的活跃上游，幂等。
+// 升级后首次启动把老 api_key 迁进新表；新代码创建的上游自己写 key 行；
+// 管理员清空某上游全部 key 后仍留有软删行，重启不会被重新种回。
+func migrateUpstreamKeys(d *sql.DB) error {
+	rows, err := d.Query(`SELECT u.id, u.api_key FROM upstreams u
+		WHERE u.is_active = 1 AND u.api_key <> ''
+		  AND NOT EXISTS (SELECT 1 FROM upstream_keys k WHERE k.upstream_id = u.id)`)
+	if err != nil {
+		return fmt.Errorf("migrate upstream_keys query: %w", err)
+	}
+	type legacyKey struct {
+		upstreamID int64
+		apiKey     string
+	}
+	var legacy []legacyKey
+	for rows.Next() {
+		var l legacyKey
+		if err := rows.Scan(&l.upstreamID, &l.apiKey); err != nil {
+			rows.Close()
+			return fmt.Errorf("migrate upstream_keys scan: %w", err)
+		}
+		legacy = append(legacy, l)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return fmt.Errorf("migrate upstream_keys rows: %w", err)
+	}
+	rows.Close()
+	for _, l := range legacy {
+		if _, err := d.Exec(Rebind(d, `INSERT INTO upstream_keys (upstream_id, api_key, enabled, daily_token_limit, monthly_token_limit, sort_order, is_active) VALUES (?,?,1,0,0,0,1)`), l.upstreamID, l.apiKey); err != nil {
+			return fmt.Errorf("migrate upstream_keys upstream %d: %w", l.upstreamID, err)
+		}
+	}
+	return nil
+}
+
 // MigrateForTest 对已连接的库执行与 Open* 相同的完整迁移管线。导出供其他包
 // （如 gateway）的 e2e 测试在独立 schema 里建表；生产代码用 OpenSQLite /
 // OpenPG / OpenMySQL，不经过此函数。

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
 import { NButton, NSpace, NInput, NInputNumber, NSwitch, NDatePicker, useMessage, useDialog, type DropdownOption } from 'naive-ui'
-import { createUpstream, updateUpstream, deleteUpstream, previewModels, saveSelectedModels, listModels, addModel, updateModel, deleteModel, testUpstream, testUpstreamConfig, type Upstream, type UpstreamModel, type UpstreamStatusFilter } from '@/api/upstreams'
+import { createUpstream, updateUpstream, deleteUpstream, previewModels, saveSelectedModels, listModels, addModel, updateModel, deleteModel, testUpstream, testUpstreamConfig, type Upstream, type UpstreamKey, type UpstreamModel, type UpstreamStatusFilter } from '@/api/upstreams'
 import { listBalanceHistory, refreshBalance, refreshAllBalances, type BalanceSnapshot } from '@/api/balances'
 import { exportConfig, importConfig, type ConfigFile } from '@/api/config'
 import { configFileName, parseConfigFile, describeConfigFile, describeImportResult, downloadJSON } from '@/utils/configTransfer'
@@ -58,7 +58,43 @@ async function setFilter(v: UpstreamStatusFilter) {
  */
 const dialog = useDialog()
 const showForm = ref(false)
-const form = ref<Upstream & { fetch_models?: boolean }>({ name: '', base_url: '', api_key: '', format: 'openai', extra_endpoints: [], remark: '', tag: 'official', enabled: true, daily_token_limit: 0, monthly_token_limit: 0, max_concurrent: 100, expires_at: null, fetch_models: false })
+// 多 key 表单：每行一把 key（api_key + 启用 + 日/月 token 限额），数组顺序即
+// 配置顺序（网关按顺序优先使用）。新建默认给一个空行，保存时丢弃未填写的新行。
+function newKeyRow(): UpstreamKey {
+  return { api_key: '', enabled: true, daily_token_limit: 0, monthly_token_limit: 0 }
+}
+function initialForm(): Upstream & { fetch_models?: boolean } {
+  return { name: '', base_url: '', api_key: '', keys: [newKeyRow()], format: 'openai', extra_endpoints: [], remark: '', tag: 'official', enabled: true, daily_token_limit: 0, monthly_token_limit: 0, max_concurrent: 100, expires_at: null, fetch_models: false }
+}
+/** 表单里实际要提交的 key 列表：新行（无 id）且 api_key 留空的丢弃；已有行即使
+ * api_key 留空/掩码也保留（后端据此沿用库存真 key）。 */
+function normalizedFormKeys(): UpstreamKey[] {
+  return (form.value.keys ?? [])
+    .map(k => ({
+      ...(k.id ? { id: k.id } : {}),
+      api_key: k.api_key ?? '',
+      enabled: k.enabled !== false,
+      daily_token_limit: k.daily_token_limit ?? 0,
+      monthly_token_limit: k.monthly_token_limit ?? 0,
+    }))
+    .filter(k => k.id || k.api_key.trim() !== '')
+}
+/** 表单主 key：第一把启用且非空的 key（连通性测试等旧版单 key 入口用）。 */
+function primaryFormKey(): string {
+  const keys = form.value.keys ?? []
+  const pick = keys.find(k => k.enabled && k.api_key.trim() !== '') ?? keys.find(k => k.api_key.trim() !== '')
+  return pick?.api_key ?? ''
+}
+function addKey() { form.value.keys = [...(form.value.keys ?? []), newKeyRow()] }
+function removeKey(i: number) { form.value.keys = (form.value.keys ?? []).filter((_, j) => j !== i) }
+function moveKey(i: number, dir: -1 | 1) {
+  const keys = [...(form.value.keys ?? [])]
+  const j = i + dir
+  if (j < 0 || j >= keys.length) return
+  ;[keys[i], keys[j]] = [keys[j], keys[i]]
+  form.value.keys = keys
+}
+const form = ref<Upstream & { fetch_models?: boolean }>(initialForm())
 // 日期选择器的 v-model 是 epoch ms（n-date-picker 默认行为），保存时再转成
 // ISO 字符串；null = 不填 = 永久有效。
 const expiryPicker = ref<number | null>(null)
@@ -197,6 +233,10 @@ async function doImport() {
 }
 async function save() {
   try {
+    // key 列表归一：丢弃未填写的新行；保存时总是带 keys（数组即完整列表，空数组
+    // 表示清空全部 key）。旧版 api_key 字段同步为主 key 镜像，供兼容路径使用。
+    form.value.keys = normalizedFormKeys()
+    form.value.api_key = primaryFormKey()
     // 有效期由独立的选择器 ref 持有，提交前转成 ISO 覆写——这样清空选择器时
     // 会显式发出 null（后端据此清除有效期），而不是把字段整个省掉。
     form.value.expires_at = expiryToISO(expiryPicker.value)
@@ -237,13 +277,25 @@ async function save() {
     message.error('保存失败：' + errText(e))
   }
 }
-function resetForm() { form.value = { name: '', base_url: '', api_key: '', format: 'openai', extra_endpoints: [], remark: '', tag: 'official', enabled: true, daily_token_limit: 0, monthly_token_limit: 0, max_concurrent: 100, expires_at: null, fetch_models: false }; expiryPicker.value = null; presetKey.value = null; formExtraTestResults.value = [] }
+function resetForm() { form.value = initialForm(); expiryPicker.value = null; presetKey.value = null; formExtraTestResults.value = [] }
 // When editing, keep the masked key returned by the list endpoint as the
 // field value. The backend detects the masked placeholder and skips
 // overwriting the stored secret; if the user types a new key, it gets saved.
 // extra_endpoints 深拷贝进表单：直接引用列表行的数组会让编辑中的改动（含
 // 未保存就取消）直接写进列表数据。
-function edit(u: Upstream) { editing.value = u; form.value = { ...u, tag: u.tag ?? 'official', extra_endpoints: (u.extra_endpoints ?? []).map(e => ({ ...e })) }; expiryPicker.value = isoToExpiry(u.expires_at); presetKey.value = null; formTestResult.value = null; formExtraTestResults.value = []; showForm.value = true }
+function edit(u: Upstream) {
+  editing.value = u
+  const stored = (u.keys ?? []).map(k => ({ ...k }))
+  // 兼容未返回 keys 的旧数据/旧接口：用单 key 字段合成一行；已经是多 key（含
+  // 空列表）则以列表为准，空列表仍留一个空行方便直接添加。
+  const keys = u.keys === undefined && u.api_key ? [{ api_key: u.api_key, enabled: true, daily_token_limit: 0, monthly_token_limit: 0 }] : stored
+  form.value = { ...u, keys: keys.length ? keys : [newKeyRow()], tag: u.tag ?? 'official', extra_endpoints: (u.extra_endpoints ?? []).map(e => ({ ...e })) }
+  expiryPicker.value = isoToExpiry(u.expires_at)
+  presetKey.value = null
+  formTestResult.value = null
+  formExtraTestResults.value = []
+  showForm.value = true
+}
 function add() { editing.value = null; resetForm(); formTestResult.value = null; showForm.value = true }
 async function del(id: number) {
   try {
@@ -495,8 +547,8 @@ async function testForm() {
   formExtraTestResults.value = []
   try {
     const r = editing.value?.id
-      ? await testUpstream(editing.value.id, { base_url: form.value.base_url, api_key: form.value.api_key, format: form.value.format })
-      : await testUpstreamConfig({ base_url: form.value.base_url, api_key: form.value.api_key, format: form.value.format })
+      ? await testUpstream(editing.value.id, { base_url: form.value.base_url, api_key: primaryFormKey(), format: form.value.format })
+      : await testUpstreamConfig({ base_url: form.value.base_url, api_key: primaryFormKey(), format: form.value.format })
     formTestResult.value = connectivityView(r)
   } catch (e) {
     formTestResult.value = { type: 'error', text: '测试失败：' + errText(e) }
@@ -505,8 +557,8 @@ async function testForm() {
     if (!ep.base_url.trim()) continue
     try {
       const r = editing.value?.id
-        ? await testUpstream(editing.value.id, { base_url: ep.base_url, api_key: form.value.api_key, format: ep.format })
-        : await testUpstreamConfig({ base_url: ep.base_url, api_key: form.value.api_key, format: ep.format })
+        ? await testUpstream(editing.value.id, { base_url: ep.base_url, api_key: primaryFormKey(), format: ep.format })
+        : await testUpstreamConfig({ base_url: ep.base_url, api_key: primaryFormKey(), format: ep.format })
       formExtraTestResults.value = [...formExtraTestResults.value, { format: ep.format, view: connectivityView(r) }]
     } catch (e) {
       formExtraTestResults.value = [...formExtraTestResults.value, { format: ep.format, view: { type: 'error', text: '测试失败：' + errText(e) } }]
@@ -686,11 +738,47 @@ onMounted(() => {
           </n-form-item>
           <n-form-item label="Base URL"><n-input v-model:value="form.base_url" /></n-form-item>
           <n-form-item label="API Key">
-            <n-input
-              v-model:value="form.api_key"
-              type="password"
-              :placeholder="editing ? '未修改将保持原 key' : '请输入 API Key'"
-            />
+            <div style="width: 100%">
+              <div v-for="(k, i) in form.keys ?? []" :key="k.id ?? 'new-' + i" class="key-row">
+                <div class="key-row-main">
+                  <n-input
+                    v-model:value="k.api_key"
+                    type="password"
+                    :placeholder="k.id ? '未修改将保持原 key' : '请输入 API Key'"
+                    style="flex: 1 1 160px; min-width: 0"
+                  />
+                  <n-button size="tiny" quaternary :disabled="i === 0" @click="moveKey(i, -1)">上移</n-button>
+                  <n-button size="tiny" quaternary :disabled="i === (form.keys?.length ?? 0) - 1" @click="moveKey(i, 1)">下移</n-button>
+                  <n-button size="tiny" quaternary @click="removeKey(i)">移除 Key</n-button>
+                </div>
+                <div class="key-row-limits">
+                  <n-space align="center" :size="6">
+                    <n-switch v-model:value="k.enabled" size="small" />
+                    <span class="key-label">启用</span>
+                  </n-space>
+                  <n-input-number
+                    v-model:value="k.daily_token_limit"
+                    size="small"
+                    :min="0"
+                    :step="1000"
+                    placeholder="单日 token 上限（0 = 不限）"
+                    style="flex: 1 1 130px; min-width: 0"
+                  />
+                  <n-input-number
+                    v-model:value="k.monthly_token_limit"
+                    size="small"
+                    :min="0"
+                    :step="10000"
+                    placeholder="单月 token 上限（0 = 不限）"
+                    style="flex: 1 1 130px; min-width: 0"
+                  />
+                </div>
+              </div>
+              <n-button size="small" dashed @click="addKey">添加 Key</n-button>
+              <div class="hint">
+                按配置顺序优先使用：前一把 key 返回 429 时自动冷却 60 秒并切换到下一把可用 key；日/月 token 上限 0 表示不限，超限的 key 会跳过。
+              </div>
+            </div>
           </n-form-item>
           <n-form-item label="格式（主）">
             <n-radio-group v-model:value="form.format">
@@ -979,6 +1067,32 @@ onMounted(() => {
   gap: var(--s2);
   margin-bottom: var(--s2);
   flex-wrap: wrap;
+}
+/* 多 key 表单行：密钥输入 + 排序/移除在上，启用与日/月限额在下 */
+.key-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  padding: var(--s2);
+  margin-bottom: var(--s2);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--bg-subtle);
+}
+.key-row-main {
+  display: flex;
+  align-items: center;
+  gap: var(--s1);
+}
+.key-row-limits {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
+.key-label {
+  font-size: var(--t-sm);
+  color: var(--text-3);
 }
 .modal-text {
   margin: 0;

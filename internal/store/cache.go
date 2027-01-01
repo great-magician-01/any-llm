@@ -386,6 +386,11 @@ func cloneUpstream(u *Upstream) *Upstream {
 	if u.ExtraEndpoints != nil {
 		c.ExtraEndpoints = append([]UpstreamEndpoint(nil), u.ExtraEndpoints...)
 	}
+	// Keys 同理：网关并发读缓存返回的副本，浅拷贝会让调用方改到缓存条目。
+	// 空列表保持非 nil，JSON/长度判断口径与查库结果一致。
+	if u.Keys != nil {
+		c.Keys = append([]UpstreamKey{}, u.Keys...)
+	}
 	return &c
 }
 

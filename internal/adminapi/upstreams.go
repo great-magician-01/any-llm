@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strconv"
@@ -13,6 +14,81 @@ import (
 	"github.com/great-magician-01/any-llm/internal/store"
 	"github.com/great-magician-01/any-llm/internal/upstream"
 )
+
+// upstreamKeyReq 管理端创建/更新上游时提交的单把 key。ID > 0 表示更新现有 key
+// （api_key 为空或回传掩码占位符时沿用库存真 key）；ID 缺省表示新增（api_key
+// 必填）。Enabled 缺省：新增默认启用、更新沿用库存值。
+type upstreamKeyReq struct {
+	ID                int64  `json:"id"`
+	APIKey            string `json:"api_key"`
+	Enabled           *bool  `json:"enabled"`
+	DailyTokenLimit   int    `json:"daily_token_limit"`
+	MonthlyTokenLimit int    `json:"monthly_token_limit"`
+}
+
+// buildUpstreamKeys 把请求里的 keys 数组合并成目标列表。existing 为更新时库中
+// 现有 key（含真实密钥）。省略的现有 key 不在这里处理——store.syncUpstreamKeys
+// 会把未出现在结果里的旧行软删（数组即完整列表）。
+func buildUpstreamKeys(existing []store.UpstreamKey, req []upstreamKeyReq) ([]store.UpstreamKey, error) {
+	byID := make(map[int64]store.UpstreamKey, len(existing))
+	for _, k := range existing {
+		byID[k.ID] = k
+	}
+	seenID := make(map[int64]bool, len(req))
+	out := make([]store.UpstreamKey, 0, len(req))
+	for i, r := range req {
+		if r.DailyTokenLimit < 0 {
+			return nil, fmt.Errorf("keys[%d]: daily_token_limit must be >= 0", i)
+		}
+		if r.MonthlyTokenLimit < 0 {
+			return nil, fmt.Errorf("keys[%d]: monthly_token_limit must be >= 0", i)
+		}
+		k := store.UpstreamKey{DailyTokenLimit: r.DailyTokenLimit, MonthlyTokenLimit: r.MonthlyTokenLimit}
+		if r.ID > 0 {
+			ex, ok := byID[r.ID]
+			if !ok {
+				return nil, fmt.Errorf("keys[%d]: key id %d not found on this upstream", i, r.ID)
+			}
+			if seenID[r.ID] {
+				return nil, fmt.Errorf("keys[%d]: duplicate key id %d", i, r.ID)
+			}
+			seenID[r.ID] = true
+			k.ID = ex.ID
+			k.UpstreamID = ex.UpstreamID
+			k.APIKey = ex.APIKey
+			// 与旧版单 key 更新同款约定：空值/掩码占位符 = 不修改库存密钥。
+			if strings.TrimSpace(r.APIKey) != "" && !isMaskedKey(r.APIKey) {
+				k.APIKey = r.APIKey
+			}
+			k.Enabled = ex.Enabled
+			if r.Enabled != nil {
+				k.Enabled = *r.Enabled
+			}
+		} else {
+			if strings.TrimSpace(r.APIKey) == "" || isMaskedKey(r.APIKey) {
+				return nil, fmt.Errorf("keys[%d]: api_key is required for a new key", i)
+			}
+			k.APIKey = r.APIKey
+			k.Enabled = true
+			if r.Enabled != nil {
+				k.Enabled = *r.Enabled
+			}
+		}
+		out = append(out, k)
+	}
+	if err := store.ValidateUpstreamKeys(out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// maskUpstream 把上游及其全部 key 的密钥替换为掩码占位符（读响应唯一出口）。
+func maskUpstream(u *store.Upstream) {
+	u.APIKey = mask(u.APIKey)
+	for i := range u.Keys {
+		u.Keys[i].APIKey = mask(u.Keys[i].APIKey)
+	}
+}
 
 func (a *API) listUpstreams(w http.ResponseWriter, r *http.Request) {
 	// ?status=enabled|disabled|all：缺省 all（Dashboard/Keys/Aliases 等页面
@@ -31,7 +107,7 @@ func (a *API) listUpstreams(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	for i := range list {
-		list[i].APIKey = mask(list[i].APIKey)
+		maskUpstream(&list[i])
 	}
 	writeJSON(w, 200, map[string]any{"data": list})
 }
@@ -53,7 +129,10 @@ func (a *API) createUpstream(w http.ResponseWriter, r *http.Request) {
 		ExtraEndpoints    []store.UpstreamEndpoint `json:"extra_endpoints"`
 		MonthlyTokenLimit int                      `json:"monthly_token_limit"`
 		MaxConcurrent     *int                     `json:"max_concurrent"`
-		FetchModels       bool                     `json:"fetch_models"`
+		// Keys 多 key 列表（选填）。给出时以其为准（空数组 = 不配 key）；
+		// 缺省回落到旧版单 key 字段 api_key。
+		Keys        *[]upstreamKeyReq `json:"keys"`
+		FetchModels bool              `json:"fetch_models"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		logger.Warn("admin: create upstream invalid JSON", "err", err)
@@ -104,7 +183,19 @@ func (a *API) createUpstream(w http.ResponseWriter, r *http.Request) {
 	if req.MaxConcurrent != nil {
 		maxConcurrent = *req.MaxConcurrent
 	}
-	u := &store.Upstream{Name: req.Name, BaseURL: req.BaseURL, APIKey: req.APIKey, Format: req.Format, Remark: req.Remark,
+	var keys []store.UpstreamKey
+	apiKey := req.APIKey
+	if req.Keys != nil {
+		mergedKeys, err := buildUpstreamKeys(nil, *req.Keys)
+		if err != nil {
+			logger.Warn("admin: create upstream invalid keys", "err", err)
+			writeJSON(w, 400, map[string]any{"error": err.Error()})
+			return
+		}
+		keys = mergedKeys
+		apiKey = "" // 以 keys 为准：store 从列表第一把可用 key 计算主 key 镜像
+	}
+	u := &store.Upstream{Name: req.Name, BaseURL: req.BaseURL, APIKey: apiKey, Keys: keys, Format: req.Format, Remark: req.Remark,
 		Tag:             tag,
 		ExtraEndpoints:  req.ExtraEndpoints,
 		DailyTokenLimit: req.DailyTokenLimit, MonthlyTokenLimit: req.MonthlyTokenLimit, MaxConcurrent: maxConcurrent}
@@ -156,7 +247,7 @@ func (a *API) createUpstream(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, 500, map[string]any{"error": "upstream created but reload failed: " + err.Error()})
 		return
 	}
-	u.APIKey = mask(u.APIKey)
+	maskUpstream(u)
 	writeJSON(w, 200, u)
 }
 
@@ -167,7 +258,7 @@ func (a *API) getUpstream(w http.ResponseWriter, r *http.Request, id int64) {
 		writeJSON(w, 404, map[string]any{"error": "not found"})
 		return
 	}
-	u.APIKey = mask(u.APIKey)
+	maskUpstream(u)
 	writeJSON(w, 200, u)
 }
 
@@ -195,6 +286,10 @@ func (a *API) updateUpstream(w http.ResponseWriter, r *http.Request, id int64) {
 		DailyTokenLimit   *int                      `json:"daily_token_limit"`
 		MonthlyTokenLimit *int                      `json:"monthly_token_limit"`
 		MaxConcurrent     *int                      `json:"max_concurrent"`
+		// Keys 指针三态同 extra_endpoints：nil = 不动现有 key 列表（只带
+		// enabled 的 PATCH 不得清空 key）；给出数组 = 以数组为完整目标列表
+		// （空数组 = 清空全部 key；带 id 的条目更新现有 key、省略的旧 key 软删）。
+		Keys *[]upstreamKeyReq `json:"keys"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		logger.Warn("admin: update upstream invalid JSON", "id", id, "err", err)
@@ -239,13 +334,23 @@ func (a *API) updateUpstream(w http.ResponseWriter, r *http.Request, id int64) {
 		if req.BaseURL != "" {
 			u.BaseURL = req.BaseURL
 		}
-		// Skip API key update when:
-		//   - the client sent an empty value (standard "no change" signal), or
-		//   - the client sent back the masked placeholder returned by listUpstreams
-		//     (e.g. "sk-y****T5qX"). Without this guard, editing an upstream in the
-		//     admin UI would overwrite the real key with the masked display string.
-		if req.APIKey != "" && !isMaskedKey(req.APIKey) {
-			u.APIKey = req.APIKey
+		if req.Keys != nil {
+			// 多 key 列表全量替换（带 id 的沿用库存密钥：空值/掩码占位符 = 不改）。
+			mergedKeys, e := buildUpstreamKeys(u.Keys, *req.Keys)
+			if e != nil {
+				return e
+			}
+			u.Keys = mergedKeys
+		} else if req.APIKey != "" && !isMaskedKey(req.APIKey) {
+			// 旧版单 key 更新（空值/掩码占位符 = 不改，与上面同约定）：有 key 列表
+			// 时改第一把；一把都没有时置 nil 交给 store 的旧版分支把 APIKey
+			// 种成第一把 key。
+			if len(u.Keys) > 0 {
+				u.Keys[0].APIKey = req.APIKey
+			} else {
+				u.Keys = nil
+				u.APIKey = req.APIKey
+			}
 		}
 		if req.Format != "" {
 			u.Format = req.Format
@@ -308,7 +413,7 @@ func (a *API) updateUpstream(w http.ResponseWriter, r *http.Request, id int64) {
 		writeSyncErr(w, 400, err)
 		return
 	}
-	merged.APIKey = mask(merged.APIKey)
+	maskUpstream(merged)
 	writeJSON(w, 200, merged)
 }
 

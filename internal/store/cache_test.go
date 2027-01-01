@@ -314,6 +314,10 @@ func TestConfigCacheTTLRefresh(t *testing.T) {
 	if _, err := d.Exec(`UPDATE upstreams SET api_key='oob' WHERE id=?`, uid); err != nil {
 		t.Fatal(err)
 	}
+	// api_key 列只是主 key 镜像，key 列表（upstream_keys）才是权威来源。
+	if _, err := d.Exec(`UPDATE upstream_keys SET api_key='oob' WHERE upstream_id=?`, uid); err != nil {
+		t.Fatal(err)
+	}
 	kk, _ := CachedExtKey(d, k.Key)
 	if kk.Label != "oob" {
 		t.Fatalf("ext key not refreshed after TTL: %q", kk.Label)

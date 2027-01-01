@@ -135,6 +135,32 @@ var schemaTables = []Table{
 		// 请求 QPS 都很小，全表扫描足够（历史上也只有唯一索引顺带的加速）。
 	},
 	{
+		// upstream_keys 一个上游的多把 API key（按 sort_order 顺序优先使用）：
+		// 网关遇到上游 429 时把命中的 key 冷却 60 秒并立即换下一把 key；
+		// 每把 key 可独立配置启用开关与日/月 token 限额（聚合 usage_records
+		// .upstream_key_id）。上游软删时 key 行一并软删，历史用量关联保留。
+		// upstreams.api_key 列保留为「主 key」镜像（第一把可用 key），供兼容
+		// 路径（单一 key 上游、旧配置导出文件、外部脚本）读取。
+		Name: "upstream_keys",
+		Cols: []Column{
+			{Name: "id", Type: TypeBigInt, AutoID: true},
+			{Name: "upstream_id", Type: TypeBigInt},
+			{Name: "api_key", Type: TypeText},
+			{Name: "enabled", Type: TypeInt, Default: "1"},
+			// 每把 key 独立的日/月 token 上限：0 = 不限；超限的 key 被跳过换下一把。
+			{Name: "daily_token_limit", Type: TypeInt, Default: "0"},
+			{Name: "monthly_token_limit", Type: TypeInt, Default: "0"},
+			// 配置顺序（0 起，靠前优先）；更新时按数组顺序归一化重写。
+			{Name: "sort_order", Type: TypeInt, Default: "0"},
+			{Name: "is_active", Type: TypeInt, Default: "1"},
+			{Name: "created_at", Type: TypeTime, Default: "CURRENT_TIMESTAMP"},
+			{Name: "updated_at", Type: TypeTime, Default: "CURRENT_TIMESTAMP"},
+		},
+		Idx: []Index{
+			{Name: "idx_upstream_keys_upstream", Columns: []string{"upstream_id", "is_active"}},
+		},
+	},
+	{
 		Name: "upstream_models",
 		Cols: []Column{
 			{Name: "id", Type: TypeBigInt, AutoID: true},
@@ -210,6 +236,11 @@ var schemaTables = []Table{
 			// 首字即完整响应到达，与整次调用耗时一致。声明在列清单末尾：老库靠 LateAdd
 			// ALTER 追加也在末尾，两种库物理列序一致。
 			{Name: "first_token_ms", Type: TypeInt, Default: "0", LateAdd: true},
+			// 该条用量由上游的哪个 API key 服务（upstream_keys.id）。多 key 上游按 key
+			// 统计日/月 token 限额时聚合这一列；0 个 key 的历史上游与失败在选 key 之前的
+			// 记录为 NULL。与 first_token_ms 同款：声明在列清单末尾，老库靠 LateAdd
+			// ALTER 追加也在末尾，两种库物理列序一致。
+			{Name: "upstream_key_id", Type: TypeBigInt, Nullable: true, LateAdd: true},
 		},
 		Idx: []Index{
 			{Name: "idx_usage_created", Columns: []string{"created_at"}},
@@ -219,6 +250,8 @@ var schemaTables = []Table{
 			// 让单日/单月窗口直接走组合索引范围扫描。
 			{Name: "idx_usage_ext_key_created", Columns: []string{"ext_key_id", "created_at"}},
 			{Name: "idx_usage_upstream_created", Columns: []string{"upstream_id", "created_at"}},
+			// 上游 key 级日/月 token 限额聚合：等值 upstream_key_id 前缀 + 时间范围扫描。
+			{Name: "idx_usage_upstream_key_created", Columns: []string{"upstream_key_id", "created_at"}},
 			// 请求明细按模型筛选（GET /api/admin/usage/records?model=，COUNT 与
 			// 列表共用）：组合 id DESC 让「某模型的最新 N 条」沿索引免排序直接取，
 			// 与 idx_balance_snapshots_upstream 同款。model 有 Len(512)（MySQL 渲染

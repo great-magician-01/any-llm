@@ -12,10 +12,19 @@ export interface ConfigUpstreamModel {
   multimodal?: boolean
 }
 
+export interface ConfigUpstreamKey {
+  api_key: string
+  enabled: boolean
+  daily_token_limit: number
+  monthly_token_limit: number
+}
+
 export interface ConfigUpstream {
   name: string
   base_url: string
   api_key: string
+  /** 多 key 列表（选填）：缺省按旧版单 key api_key 语义导入，显式空数组 = 清空 key */
+  keys?: ConfigUpstreamKey[]
   format: string
   /** 附加格式端点（选填）；缺省保持现状，显式空数组表示清空 */
   extra_endpoints?: { format: string; base_url: string }[]
