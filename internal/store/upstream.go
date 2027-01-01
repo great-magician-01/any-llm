@@ -178,12 +178,40 @@ func createUpstream(d *sql.DB, u *Upstream, enabled bool) (int64, error) {
 	// 成功后要按名称逐出缓存条目：上游名在启用行里唯一，但「删掉再建同名」是常见
 	// 操作，旧条目不逐出就会把新行整个遮蔽掉（缓存以名称为键，与 ID 无关）。
 	// 新 ID 不可能被现有绑定引用，故顺带刷新别名缓存只是防御，本可省。
+	// key 列表在写库边界校验：adminapi 的提前校验只是体验优化。Keys 为 nil 时
+	// 沿用旧版单 key 语义——非空 APIKey 种成第一把 key；显式空列表（配置导入
+	// 的 keys: []）表示确实不配任何 key。
+	keys := u.Keys
+	if keys == nil {
+		if u.APIKey != "" {
+			keys = []UpstreamKey{{APIKey: u.APIKey, Enabled: true}}
+		} else {
+			keys = []UpstreamKey{}
+		}
+	}
+	if err := ValidateUpstreamKeys(keys); err != nil {
+		return 0, err
+	}
 	now := time.Now()
-	id, err := db.InsertReturningID(d, `INSERT INTO upstreams (name, base_url, api_key, format, remark, tag, enabled, daily_token_limit, monthly_token_limit, max_concurrent, created_at, updated_at, expires_at, extra_endpoints) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
-		u.Name, u.BaseURL, u.APIKey, u.Format, u.Remark, tag, b2i(enabled), u.DailyTokenLimit, u.MonthlyTokenLimit, u.MaxConcurrent, now, now, nullTime(u.ExpiresAt), marshalExtraEndpoints(u.ExtraEndpoints))
+	tx, err := d.Begin()
+	if err != nil {
+		return 0, fmt.Errorf("begin create upstream: %w", err)
+	}
+	defer tx.Rollback()
+	id, err := db.InsertReturningIDTx(tx, d, `INSERT INTO upstreams (name, base_url, api_key, format, remark, tag, enabled, daily_token_limit, monthly_token_limit, max_concurrent, created_at, updated_at, expires_at, extra_endpoints) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) RETURNING id`,
+		u.Name, u.BaseURL, primaryAPIKey(keys), u.Format, u.Remark, tag, b2i(enabled), u.DailyTokenLimit, u.MonthlyTokenLimit, u.MaxConcurrent, now, now, nullTime(u.ExpiresAt), marshalExtraEndpoints(u.ExtraEndpoints))
 	if err != nil {
 		return 0, fmt.Errorf("create upstream: %w", err)
 	}
+	if err := syncUpstreamKeys(tx, d, id, keys); err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit create upstream: %w", err)
+	}
+	u.ID = id
+	u.Keys = keys
+	u.APIKey = primaryAPIKey(keys)
 	evictUpstream(id, u.Name)
 	return id, nil
 }
@@ -196,6 +224,9 @@ func GetUpstreamByID(d *sql.DB, id int64) (*Upstream, error) {
 		return nil, fmt.Errorf("get upstream %d: %w", id, err)
 	}
 	row.finish()
+	if err := loadUpstreamKeys(d, u); err != nil {
+		return nil, err
+	}
 	return u, nil
 }
 
@@ -214,6 +245,9 @@ func GetUpstreamByName(d *sql.DB, name string) (*Upstream, error) {
 		return nil, fmt.Errorf("get upstream by name %q: %w", name, err)
 	}
 	row.finish()
+	if err := loadUpstreamKeys(d, u); err != nil {
+		return nil, err
+	}
 	return u, nil
 }
 
@@ -236,7 +270,17 @@ func ListUpstreamsByName(d *sql.DB, name string) ([]Upstream, error) {
 		row.finish()
 		out = append(out, u)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	ptrs := make([]*Upstream, len(out))
+	for i := range out {
+		ptrs[i] = &out[i]
+	}
+	if err := loadKeysForUpstreams(d, ptrs); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // ListUpstreams 返回全部未软删上游；enabled 非 nil 时按启用状态过滤（仅供管理端
@@ -267,7 +311,17 @@ func ListUpstreams(d *sql.DB, enabled *bool) ([]Upstream, error) {
 		row.finish()
 		out = append(out, u)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	ptrs := make([]*Upstream, len(out))
+	for i := range out {
+		ptrs[i] = &out[i]
+	}
+	if err := loadKeysForUpstreams(d, ptrs); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
 // UpdateUpstream 全量覆盖行内字段。u 必须先 Get 再改再存——不要用字面量构造
@@ -309,10 +363,75 @@ func UpdateUpstream(d *sql.DB, u *Upstream) error {
 			return ErrUpstreamNameTaken
 		}
 	}
-	_, err = d.Exec(db.Rebind(d, `UPDATE upstreams SET name=?, base_url=?, api_key=?, format=?, remark=?, tag=?, enabled=?, daily_token_limit=?, monthly_token_limit=?, max_concurrent=?, updated_at=?, expires_at=?, extra_endpoints=? WHERE id=? AND is_active = 1`),
-		u.Name, u.BaseURL, u.APIKey, u.Format, u.Remark, tag, b2i(u.Enabled), u.DailyTokenLimit, u.MonthlyTokenLimit, u.MaxConcurrent, time.Now(), nullTime(u.ExpiresAt), marshalExtraEndpoints(u.ExtraEndpoints), u.ID)
+	tx, err := d.Begin()
 	if err != nil {
+		return fmt.Errorf("begin update upstream %d: %w", u.ID, err)
+	}
+	defer tx.Rollback()
+	// keys 口径：u.Keys 非 nil = 调用方给出了完整的目标列表，同步为它（空切片 =
+	// 清空全部 key）；nil = 旧版单 key 语义（只改了 u.APIKey 或手拼字面量），
+	// 读出现有列表再决定——没有 key 行时把非空 APIKey 种成第一把，只有一把 key
+	// 且给了新 APIKey 时更新它，多把 key 的列表原样保留（不会因 nil 意外覆盖）。
+	var keys []UpstreamKey
+	if rowFound {
+		if u.Keys != nil {
+			if err := ValidateUpstreamKeys(u.Keys); err != nil {
+				return err
+			}
+			// 兼容旧调用点：Get 之后只改 u.APIKey（旧单 key 字段）而不动 u.Keys。
+			// 二者不一致时，只有 u.Keys 与库存活跃行完全一致才把 APIKey 当作有效
+			// 修改（改主 key / 第一把启用 key）；Keys 本身被改过则以 Keys 为准
+			// （管理端提交新 key 列表时 u.APIKey 可能是旧镜像，不参与决策）。
+			cur, err := activeUpstreamKeys(tx, d, u.ID)
+			if err != nil {
+				return err
+			}
+			keys = u.Keys
+			if u.APIKey != "" && u.APIKey != primaryAPIKey(keys) && sameUpstreamKeys(cur, keys) && len(keys) > 0 {
+				idx := 0
+				for i := range keys {
+					if keys[i].Enabled {
+						idx = i
+						break
+					}
+				}
+				keys[idx].APIKey = u.APIKey
+			}
+		} else {
+			cur, err := activeUpstreamKeys(tx, d, u.ID)
+			if err != nil {
+				return err
+			}
+			switch {
+			case len(cur) == 0 && u.APIKey != "":
+				keys = []UpstreamKey{{APIKey: u.APIKey, Enabled: true}}
+			case len(cur) == 1 && u.APIKey != "":
+				cur[0].APIKey = u.APIKey
+				keys = cur
+			default:
+				keys = cur
+			}
+		}
+	}
+	// upstreams.api_key 保留为主 key 镜像（见 upstream_keys.go 的 primaryAPIKey）；
+	// 软删行（rowFound=false）保持历史契约：UPDATE 0 行静默成功，不碰 key 行。
+	mirror := u.APIKey
+	if rowFound {
+		mirror = primaryAPIKey(keys)
+	}
+	if _, err := tx.Exec(db.Rebind(d, `UPDATE upstreams SET name=?, base_url=?, api_key=?, format=?, remark=?, tag=?, enabled=?, daily_token_limit=?, monthly_token_limit=?, max_concurrent=?, updated_at=?, expires_at=?, extra_endpoints=? WHERE id=? AND is_active = 1`),
+		u.Name, u.BaseURL, mirror, u.Format, u.Remark, tag, b2i(u.Enabled), u.DailyTokenLimit, u.MonthlyTokenLimit, u.MaxConcurrent, time.Now(), nullTime(u.ExpiresAt), marshalExtraEndpoints(u.ExtraEndpoints), u.ID); err != nil {
 		return fmt.Errorf("update upstream %d: %w", u.ID, err)
+	}
+	if rowFound {
+		if err := syncUpstreamKeys(tx, d, u.ID, keys); err != nil {
+			return err
+		}
+		u.Keys = keys
+	}
+	u.APIKey = mirror
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit update upstream %d: %w", u.ID, err)
 	}
 	// 别名候选里内嵌的就是这一行，上游任何字段变了绑定链都得重解析，故逐出上游
 	// 缓存 + 整份刷新别名缓存。
@@ -338,6 +457,9 @@ func DeleteUpstream(d *sql.DB, id int64) error {
 	}
 	if _, err := tx.Exec(db.Rebind(d, `UPDATE upstream_models SET is_active = 0 WHERE upstream_id=? AND is_active = 1`), id); err != nil {
 		return fmt.Errorf("delete upstream %d models: %w", id, err)
+	}
+	if _, err := tx.Exec(db.Rebind(d, `UPDATE upstream_keys SET is_active = 0, updated_at = ? WHERE upstream_id = ? AND is_active = 1`), now, id); err != nil {
+		return fmt.Errorf("delete upstream %d keys: %w", id, err)
 	}
 	if _, err := tx.Exec(db.Rebind(d, `UPDATE model_alias_bindings SET is_active = 0 WHERE upstream_id=? AND is_active = 1`), id); err != nil {
 		return fmt.Errorf("delete upstream %d alias bindings: %w", id, err)

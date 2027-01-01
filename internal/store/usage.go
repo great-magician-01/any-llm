@@ -174,6 +174,19 @@ func SumTokens(d *sql.DB, extKeyID, upstreamID *int64, from, to time.Time) (int,
 	return sum, nil
 }
 
+// SumKeyTokens returns the total tokens consumed in [from, to) by one upstream
+// key (usage_records.upstream_key_id) — the aggregation behind per-key daily and
+// monthly token limits. Records written before the key column existed (or before
+// any key was selected) have NULL and are not attributed to any key.
+func SumKeyTokens(d *sql.DB, upstreamKeyID int64, from, to time.Time) (int, error) {
+	q := `SELECT COALESCE(SUM(total_tokens), 0) FROM usage_records WHERE upstream_key_id = ? AND created_at >= ? AND created_at < ?`
+	var sum int
+	if err := d.QueryRow(db.Rebind(d, q), upstreamKeyID, from, to).Scan(&sum); err != nil {
+		return 0, fmt.Errorf("sum key tokens: %w", err)
+	}
+	return sum, nil
+}
+
 func InsertUsage(d *sql.DB, r *UsageRecord) error {
 	ts := r.CreatedAt
 	if ts.IsZero() {
@@ -187,12 +200,12 @@ func InsertUsage(d *sql.DB, r *UsageRecord) error {
 	}
 	defer tx.Rollback()
 	if _, err := tx.Exec(db.Rebind(d, `INSERT INTO usage_records
-		(ext_key_id, upstream_id, upstream_name, model, in_format, up_format,
+		(ext_key_id, upstream_id, upstream_key_id, upstream_name, model, in_format, up_format,
 		 prompt_tokens, completion_tokens, total_tokens,
 		 cache_read_tokens, cache_creation_tokens, reasoning_tokens,
 		 duration_ms, stream, status, error_code, error_body, created_at, first_token_ms)
-		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`),
-		r.ExtKeyID, r.UpstreamID, r.UpstreamName, r.Model, r.InFormat, r.UpFormat,
+		VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`),
+		r.ExtKeyID, r.UpstreamID, r.UpstreamKeyID, r.UpstreamName, r.Model, r.InFormat, r.UpFormat,
 		r.PromptTokens, r.CompletionTokens, r.TotalTokens,
 		r.CacheReadTokens, r.CacheCreationTokens, r.ReasoningTokens,
 		r.DurationMs, b2i(r.Stream), r.Status, r.ErrorCode, r.ErrorBody, ts, r.FirstTokenMs); err != nil {
@@ -364,7 +377,7 @@ func UsageModels(d *sql.DB) ([]string, error) {
 func UsageRecordsList(d *sql.DB, page, size int, model string) ([]UsageRecord, int, error) {
 	page, size = normalizePage(page, size)
 	countQ := "SELECT COUNT(*) FROM usage_records"
-	listQ := `SELECT id, ext_key_id, upstream_id, upstream_name, model, in_format, up_format,
+	listQ := `SELECT id, ext_key_id, upstream_id, upstream_key_id, upstream_name, model, in_format, up_format,
 		prompt_tokens, completion_tokens, total_tokens,
 		cache_read_tokens, cache_creation_tokens, reasoning_tokens,
 		duration_ms, stream, status, error_code, error_body, created_at, first_token_ms
@@ -395,7 +408,8 @@ func UsageRecordsList(d *sql.DB, page, size int, model string) ([]UsageRecord, i
 		var stream int
 		var extKeyID sql.NullInt64
 		var upstreamID sql.NullInt64
-		if err := rows.Scan(&r.ID, &extKeyID, &upstreamID, &r.UpstreamName, &r.Model,
+		var upstreamKeyID sql.NullInt64
+		if err := rows.Scan(&r.ID, &extKeyID, &upstreamID, &upstreamKeyID, &r.UpstreamName, &r.Model,
 			&r.InFormat, &r.UpFormat, &r.PromptTokens, &r.CompletionTokens, &r.TotalTokens,
 			&r.CacheReadTokens, &r.CacheCreationTokens, &r.ReasoningTokens,
 			&r.DurationMs, &stream, &r.Status, &r.ErrorCode, &r.ErrorBody, &r.CreatedAt, &r.FirstTokenMs); err != nil {
@@ -408,6 +422,10 @@ func UsageRecordsList(d *sql.DB, page, size int, model string) ([]UsageRecord, i
 		if upstreamID.Valid {
 			id := upstreamID.Int64
 			r.UpstreamID = &id
+		}
+		if upstreamKeyID.Valid {
+			id := upstreamKeyID.Int64
+			r.UpstreamKeyID = &id
 		}
 		r.Stream = stream != 0
 		out = append(out, r)

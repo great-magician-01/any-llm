@@ -5,8 +5,21 @@ export interface UpstreamEndpoint {
   base_url: string
 }
 
+export interface UpstreamKey {
+  id?: number
+  upstream_id?: number
+  api_key: string
+  enabled: boolean
+  daily_token_limit: number
+  monthly_token_limit: number
+  created_at?: string; updated_at?: string
+}
+
 export interface Upstream {
   id?: number; name: string; base_url: string; api_key: string; format: string
+  /** 多 key 列表（按配置顺序，靠前优先）：前一把 key 429 时冷却 60 秒并换下一把；
+   * 每把 key 可独立启用并配置日/月 token 限额（0 = 不限）。后端返回的 api_key 为掩码。 */
+  keys?: UpstreamKey[]
   /** 附加格式端点（选填）：其余格式的原生入口；网关按入站 endpoint 命中后原生
    * 直通，未命中走主格式（base_url/format）转译。空 = 单格式上游。 */
   extra_endpoints?: UpstreamEndpoint[]

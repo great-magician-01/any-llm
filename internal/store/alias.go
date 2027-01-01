@@ -288,17 +288,30 @@ func resolveAliasCandidates(d *sql.DB, name string) (found bool, id int64, candi
 	if err != nil {
 		return true, 0, nil, fmt.Errorf("resolve alias %q bindings: %w", name, err)
 	}
-	defer rows.Close()
 	for rows.Next() {
 		t := AliasTarget{Upstream: &Upstream{}}
 		row := &upstreamRow{u: t.Upstream}
 		if err := rows.Scan(append(row.targets(), &t.ModelName)...); err != nil {
+			rows.Close()
 			return true, 0, nil, err
 		}
 		row.finish()
 		candidates = append(candidates, t)
 	}
-	return true, id, candidates, rows.Err()
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return true, 0, nil, err
+	}
+	rows.Close()
+	// 候选上游同样需要带上 key 列表（多 key 轮换与 key 级限额在网关派发时读它）。
+	ups := make([]*Upstream, len(candidates))
+	for i := range candidates {
+		ups[i] = candidates[i].Upstream
+	}
+	if err := loadKeysForUpstreams(d, ups); err != nil {
+		return true, 0, nil, fmt.Errorf("resolve alias %q keys: %w", name, err)
+	}
+	return true, id, candidates, nil
 }
 
 // UpdateAlias 改名、切换生效配置并整体替换绑定：旧绑定全软删、按新顺序插入

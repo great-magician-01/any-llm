@@ -21,6 +21,7 @@ type Gateway struct {
 	sessions *SessionStore
 	conc     *concManager
 	fail     *failureCache
+	keys     *keyCooldown
 	rpm      *rpmLimiter
 
 	// retryDelays 是候选级退避序列；测试可替换为零值切片以免真实等待。
@@ -31,7 +32,7 @@ func New(sqlDB *sql.DB, writer *db.Writer, client *upstream.Client) *Gateway {
 	return &Gateway{
 		db: sqlDB, writer: writer, client: client,
 		sessions: NewSessionStore(sqlDB, writer, sessionTTL),
-		conc:     newConcManager(), fail: newFailureCache(), rpm: newRPMLimiter(),
+		conc:     newConcManager(), fail: newFailureCache(), keys: newKeyCooldown(), rpm: newRPMLimiter(),
 		retryDelays: append([]time.Duration(nil), defaultRetryDelays[:]...),
 	}
 }
@@ -373,6 +374,37 @@ func (g *Gateway) checkKeyLimits(k *store.ExtKey) error {
 
 func (g *Gateway) checkUpstreamLimits(u *store.Upstream) error {
 	return g.checkTokenLimits(nil, &u.ID, u.DailyTokenLimit, u.MonthlyTokenLimit, "upstream", "upstream")
+}
+
+// checkUpstreamKeyLimits 检查单把上游 key 的日/月 token 限额（按 usage_records
+// .upstream_key_id 聚合）。超过返回 *limitError——调用方在派发时跳过这把 key 换
+// 下一把，全部 key 超限才回 429；0 = 不限直接通过。
+func (g *Gateway) checkUpstreamKeyLimits(k *store.UpstreamKey) error {
+	if k.ID <= 0 || (k.DailyTokenLimit <= 0 && k.MonthlyTokenLimit <= 0) {
+		return nil
+	}
+	dayStart, dayEnd, monthStart, monthEnd := store.TokenWindows(time.Now())
+	if k.DailyTokenLimit > 0 {
+		used, err := store.SumKeyTokens(g.db, k.ID, dayStart, dayEnd)
+		if err != nil {
+			return err
+		}
+		if used >= k.DailyTokenLimit {
+			return &limitError{scope: "upstream_key_daily", used: used, limit: k.DailyTokenLimit,
+				message: "daily token limit exceeded for upstream API key"}
+		}
+	}
+	if k.MonthlyTokenLimit > 0 {
+		used, err := store.SumKeyTokens(g.db, k.ID, monthStart, monthEnd)
+		if err != nil {
+			return err
+		}
+		if used >= k.MonthlyTokenLimit {
+			return &limitError{scope: "upstream_key_monthly", used: used, limit: k.MonthlyTokenLimit,
+				message: "monthly token limit exceeded for upstream API key"}
+		}
+	}
+	return nil
 }
 
 func extractKey(r *http.Request) string {

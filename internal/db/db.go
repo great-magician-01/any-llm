@@ -154,6 +154,9 @@ func migrateAll(d *sql.DB) error {
 	if err := migratePlainIndexes(d); err != nil {
 		return err
 	}
+	if err := migrateUpstreamKeys(d); err != nil {
+		return err
+	}
 	if err := migrateDropLegacyUpstreamNameIndex(d); err != nil {
 		return err
 	}

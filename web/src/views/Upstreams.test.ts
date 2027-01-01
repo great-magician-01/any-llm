@@ -980,4 +980,73 @@ describe('Upstreams 页', () => {
     expect(bodyHas('暂无上游')).toBe(true)
     expect(bodyHas('点击「添加上游」接入第一个 LLM 服务')).toBe(true)
   })
+
+  // 规则：多 Key 表单按配置顺序提交 keys 数组（每行含启用开关与日/月限额）；
+  // 未填写的新行不提交，新建只填一把 key 时等价于旧的单 key 创建。
+  it('多 Key：按顺序提交 key 列表、启用开关与日/月 token 限额', async () => {
+    await open()
+    await clickButton('添加上游')
+    await fillInput(inputByLabel('名称'), 'mk')
+    await fillInput(inputByLabel('Base URL'), 'https://x/v1')
+    await fillInput(inputByLabel('API Key'), 'sk-k1')
+    await clickButton('添加 Key')
+    let rows = Array.from(document.querySelectorAll('.key-row')) as HTMLElement[]
+    expect(rows).toHaveLength(2)
+    await fillInput(rows[1].querySelector('.key-row-main input') as HTMLInputElement, 'sk-k2')
+    const nums = Array.from(rows[1].querySelectorAll('.key-row-limits .n-input-number input')) as HTMLInputElement[]
+    expect(nums).toHaveLength(2)
+    await fillInput(nums[0], '1000')
+    await fillInput(nums[1], '20000')
+    // 关闭第二把 key 的启用开关
+    ;(rows[1].querySelector('.n-switch') as HTMLElement).click()
+    await flush()
+
+    api.on('post', '/upstreams', { data: upstream({ id: 2, name: 'mk' }) })
+    await clickButton('添加')
+    const posts = api.callsTo('post', '/upstreams')
+    expect(posts).toHaveLength(1)
+    expect(posts[0].data.keys).toEqual([
+      { api_key: 'sk-k1', enabled: true, daily_token_limit: 0, monthly_token_limit: 0 },
+      { api_key: 'sk-k2', enabled: false, daily_token_limit: 1000, monthly_token_limit: 20000 },
+    ])
+  })
+
+  // 规则：编辑多 key 上游时按列表回填（掩码值原样显示、保存原样回传）；上移/下移
+  // 改变顺序，移除 Key 只删当前 key 行，最终 keys 数组即完整目标列表。
+  it('多 Key：编辑回填、排序、移除 Key 与掩码原样提交', async () => {
+    const keys = [
+      { id: 5, api_key: 'sk-a****1111', enabled: true, daily_token_limit: 100, monthly_token_limit: 200 },
+      { id: 6, api_key: 'sk-b****2222', enabled: true, daily_token_limit: 0, monthly_token_limit: 0 },
+    ]
+    await open([upstream({ keys })])
+    await clickButton('编辑')
+    let rows = Array.from(document.querySelectorAll('.key-row')) as HTMLElement[]
+    expect(rows).toHaveLength(2)
+    expect((rows[0].querySelector('.key-row-main input') as HTMLInputElement).value).toBe('sk-a****1111')
+    expect((rows[1].querySelector('.key-row-main input') as HTMLInputElement).value).toBe('sk-b****2222')
+
+    // 第二行上移 → 顺序 [6, 5]
+    const upBtn = buttonsIn(rows[1]).find(b => (b.textContent ?? '').replace(/\s+/g, '') === '上移')
+    expect(upBtn).toBeTruthy()
+    upBtn!.click()
+    await flush()
+    rows = Array.from(document.querySelectorAll('.key-row')) as HTMLElement[]
+    expect((rows[0].querySelector('.key-row-main input') as HTMLInputElement).value).toBe('sk-b****2222')
+
+    // 移除当前第二行（原第一把 key）→ 只剩 id 6
+    const rmBtn = buttonsIn(rows[1]).find(b => (b.textContent ?? '').replace(/\s+/g, '') === '移除Key')
+    expect(rmBtn).toBeTruthy()
+    rmBtn!.click()
+    await flush()
+    rows = Array.from(document.querySelectorAll('.key-row')) as HTMLElement[]
+    expect(rows).toHaveLength(1)
+
+    api.on('put', '/upstreams/1', { data: upstream({ keys: [keys[1]] }) })
+    await clickButton('保存')
+    const puts = api.callsTo('put', '/upstreams/1')
+    expect(puts).toHaveLength(1)
+    expect(puts[0].data.keys).toEqual([
+      { id: 6, api_key: 'sk-b****2222', enabled: true, daily_token_limit: 0, monthly_token_limit: 0 },
+    ])
+  })
 })
