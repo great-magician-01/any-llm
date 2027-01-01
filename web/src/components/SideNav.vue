@@ -31,6 +31,7 @@ const NAV_GROUPS: { label: string; items: NavItem[] }[] = [
       { label: '概览', path: '/dashboard', icon: 'dashboard' },
       { label: '上游管理', path: '/upstreams', icon: 'layers' },
       { label: '模型别名', path: '/aliases', icon: 'link' },
+      { label: '对外模型', path: '/models', icon: 'box' },
       { label: 'API 密钥', path: '/keys', icon: 'key' },
     ],
   },

@@ -723,6 +723,31 @@ describe('Upstreams 页', () => {
     expect(api.callsTo('delete', '/upstreams/1/models/11')).toHaveLength(1)
   })
 
+  // 规则：模型标签上的复制按钮复制该模型的出口名称（上游名/模型名），且不触发点击标签打开配置弹窗
+  it('模型面板：复制按钮把「上游名/模型名」写入剪贴板，不打开配置弹窗', async () => {
+    const desc = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    const writeText = vi.fn(async (_text: string) => {})
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText }, configurable: true, writable: true })
+    try {
+      await open([upstream({ model_count: 1 })], (mock) => {
+        mock.on('get', '/upstreams/1/models', { data: { data: [model('deepseek-chat')] } })
+      })
+      await clickButton('模型 1')
+      const copyBtn = modelPanel().querySelector('.mtag .mtag-copy') as HTMLButtonElement
+      expect(copyBtn).toBeTruthy()
+      expect(copyBtn.getAttribute('title')).toContain('deepseek/deepseek-chat')
+      copyBtn.click()
+      await flush()
+      expect(writeText).toHaveBeenCalledWith('deepseek/deepseek-chat')
+      expect(messagesOf('success')).toContain('已复制出口模型名称：deepseek/deepseek-chat')
+      // 复制是标签内的独立动作：不能冒泡触发标签本体的配置弹窗
+      expect(bodyHas('配置模型：deepseek-chat')).toBe(false)
+    } finally {
+      if (desc) Object.defineProperty(navigator, 'clipboard', desc)
+      else delete (navigator as any).clipboard
+    }
+  })
+
   // 规则：拉取模型先预览（preview=true 只取候选、不写库）弹确认框；取消不发保存请求、不改库内模型
   it('模型面板：拉取模型先预览并弹选择框，取消时不保存', async () => {
     await open([upstream({ model_count: 1 })], (mock) => {
