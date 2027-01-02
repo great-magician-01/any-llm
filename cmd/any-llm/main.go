@@ -106,6 +106,11 @@ func run() int {
 		if err := store.EnsureSessionShard(d, time.Now()); err != nil {
 			logger.Warn("ensure session shard failed", "err", err)
 		}
+		// 保留清理：启动跑一次，之后跨月触发。只 TRUNCATE 早于上月的
+		// conversation_records 月分表（空表与注册缓存保留）；历史分表与
+		// conversation_sessions 不动。失败只记日志，不阻断启动。
+		stopConvCleanup := startConvRetentionLoop(d)
+		defer stopConvCleanup()
 	}
 
 	poller := upstream.NewBalancePoller(writer.DB, writer, cfg.BalanceInterval)

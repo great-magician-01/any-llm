@@ -201,7 +201,7 @@ UPDATE id_sequences SET next_id = LAST_INSERT_ID(next_id + 1) WHERE name = 'conv
 | 停机数月后重启 | 中间月份无数据、不建表；启动加载只发现真实存在的表，查询不报错 |
 | 并发实例同时建表 | `IF NOT EXISTS` + 重试容错。**注意**：分表注册缓存是进程内的——多实例部署时，A 实例建的表 B 实例要重启（或等其写入路径惰性加载）才可见；当前部署形态为单实例，可接受 |
 | 显式回填历史月份（仅测试场景） | 会建对应月分表；与 base 表同月数据的相对次序不再严格按时间（生产路径 `created_at` 恒为当前时间，不触发；注释说明） |
-| 清理旧数据 | 直接 `DROP TABLE conversation_records_YYYY_MM`，秒级，无死行（是否加自动保留策略留作后续独立改动） |
+| 清理旧数据 | 自动保留清理（见 §8）：对早于上月的月分表执行 `TRUNCATE`（保留空表与注册缓存）；不 `DROP`，存量历史分表与 `conversation_sessions_*` 不清理 |
 | 回滚 | 旧表未动；删掉月分表、代码回退即可 |
 
 ## 6. 验证
@@ -217,9 +217,17 @@ UPDATE id_sequences SET next_id = LAST_INSERT_ID(next_id + 1) WHERE name = 'conv
 1. 分表周期：**按月**（数据量不大，库配置弱）。
 2. 实现方式：**应用层分表**（用户拍板，不使用 PG 原生分区）。
 3. 存量表：原地保留为历史分表，零迁移。
-4. 自动清理：本期不做（`DROP TABLE` 即可手动清理）。
+4. 自动清理：已实现（见 §8）——按月 `TRUNCATE` 过期月分表，保留「当月 + 上月」；只清 `conversation_records_YYYY_MM`，保留空分表，历史分表与 `conversation_sessions_*` 不动。
 5. id：全部分表共享序列，月分表各自保留 `PRIMARY KEY (id)`。
 6. 分表发现：**进程内注册缓存**（启动加载 + 建表注册 + 惰性兜底），不逐查询打 catalog。
+
+## 8. 自动保留清理（2027-01 实现）
+
+- **规则**：以服务器本地时间当前月为基准，保留「当月 + 上月」，清空更早月份的 `conversation_records_YYYY_MM` 月分表。3 月执行时 cutoff 为 2 月 1 日，清空 1 月及更早（实际保留 1~2 个月数据）。
+- **方式**：`TRUNCATE TABLE`，不 `DROP`——分表本身保留下来（存在过的证明），注册缓存与读路径（列表/详情/计数）不需变动，空表照常参与扇出。已空的过期分表直接跳过，重复执行幂等。
+- **范围**：只处理注册缓存里白名单正则匹配的 `conversation_records_YYYY_MM`；存量历史分表 `conversation_records` 不处理；`conversation_sessions_*` 不清理。
+- **调度**：`cmd/any-llm/conv_cleanup.go` 的后台循环，启动时跑一次（补跑停机期间跨过的月份），之后每小时检查本地月份是否变化，跨月即执行；失败只记日志，下个周期/下次启动重试。
+- **入口**：`store.CleanupConversationRecords(d, now)`（`internal/store/conversation_cleanup.go`）；SQLite 无归档分表，直接返回空。
 
 ## 附注：对话记录页只能看一页（独立前端 bug）
 

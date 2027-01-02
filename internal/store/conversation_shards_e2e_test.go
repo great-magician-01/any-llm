@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"testing"
@@ -261,6 +262,97 @@ func TestConvShardsE2E_CrossShardPaging(t *testing.T) {
 				if got.Model != tc.model || got.ID != tc.id {
 					t.Fatalf("get id=%d: model=%q id=%d want %q/%d", tc.id, got.Model, got.ID, tc.model, tc.id)
 				}
+			}
+		})
+	}
+}
+
+// TestConvShardsE2E_RetentionCleanup 覆盖两种方言上的保留清理：只 TRUNCATE
+// 早于上月的 conversation_records 月分表（3 月清 1 月及之前，保留当月+上月）；
+// 分表本身仍在且留在注册缓存里，读路径照常工作，重复执行幂等。
+func TestConvShardsE2E_RetentionCleanup(t *testing.T) {
+	for _, dl := range cseDialects {
+		dl := dl
+		t.Run(dl.name, func(t *testing.T) {
+			d := cseTestDB(t, dl)
+
+			now := time.Now()
+			firstOfMonth := time.Date(now.Year(), now.Month(), 1, 12, 0, 0, 0, time.Local)
+			prevMonth := firstOfMonth.AddDate(0, -1, 0)
+			older1 := firstOfMonth.AddDate(0, -2, 0)
+			older2 := firstOfMonth.AddDate(0, -3, 0)
+
+			idOlder2 := cseInsert(t, d, "older2", older2)
+			idOlder1 := cseInsert(t, d, "older1", older1)
+			cseInsert(t, d, "prev", prevMonth)
+			cseInsert(t, d, "current", firstOfMonth)
+
+			truncated, err := CleanupConversationRecords(d, now)
+			if err != nil {
+				t.Fatalf("cleanup: %v", err)
+			}
+			wantTruncated := []string{ConvShardName(older1), ConvShardName(older2)}
+			if len(truncated) != len(wantTruncated) {
+				t.Fatalf("truncated=%v want %v", truncated, wantTruncated)
+			}
+			for i, want := range wantTruncated {
+				if truncated[i] != want {
+					t.Fatalf("truncated=%v want %v", truncated, wantTruncated)
+				}
+			}
+
+			// TRUNCATE 不删表：过期分表仍在 catalog 里，只是行数为 0。
+			for _, name := range wantTruncated {
+				var n int
+				if err := d.QueryRow("SELECT COUNT(*) FROM " + name).Scan(&n); err != nil {
+					t.Fatalf("shard %s should still exist after TRUNCATE: %v", name, err)
+				}
+				if n != 0 {
+					t.Fatalf("shard %s rows=%d want 0", name, n)
+				}
+			}
+
+			// 注册缓存保持不变：全部分表仍在清单中（新→旧）。
+			shards, err := convShardSnapshot(d)
+			if err != nil {
+				t.Fatalf("shard snapshot: %v", err)
+			}
+			wantShards := []string{
+				ConvShardName(firstOfMonth), ConvShardName(prevMonth),
+				ConvShardName(older1), ConvShardName(older2),
+			}
+			if len(shards) != len(wantShards) {
+				t.Fatalf("shards=%v want %v", shards, wantShards)
+			}
+			for i, want := range wantShards {
+				if shards[i] != want {
+					t.Fatalf("shards=%v want %v", shards, wantShards)
+				}
+			}
+
+			// 保留月的数据不受影响，被清空月的行查不到。
+			all, total, err := ConversationRecordsList(d, 1, 50)
+			if err != nil {
+				t.Fatalf("list after cleanup: %v", err)
+			}
+			if total != 2 || len(all) != 2 {
+				t.Fatalf("total=%d len=%d want 2/2", total, len(all))
+			}
+			for i, want := range []string{"current", "prev"} {
+				if all[i].Model != want {
+					t.Fatalf("order[%d]=%q want %q", i, all[i].Model, want)
+				}
+			}
+			for _, id := range []int64{idOlder1, idOlder2} {
+				if _, err := GetConversation(d, id); !errors.Is(err, sql.ErrNoRows) {
+					t.Fatalf("get truncated id=%d err=%v, want sql.ErrNoRows", id, err)
+				}
+			}
+
+			// 重复执行：过期分表已空，直接跳过，无错误。
+			again, err := CleanupConversationRecords(d, now)
+			if err != nil || len(again) != 0 {
+				t.Fatalf("second cleanup: truncated=%v err=%v, want empty/nil", again, err)
 			}
 		})
 	}
